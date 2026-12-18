@@ -43,6 +43,8 @@ export interface ILoanAccount extends Document {
   applicationDate: Date;
   disbursementDate?: Date;
   closingDate?: Date;
+  paidUpToDate?: Date;
+  nextDueDate?: Date;
   status: 'pending_approval' | 'approved' | 'disbursed' | 'active' | 'closed' | 'rejected' | 'overdue';
   approvedBy?: string;
   disbursedBy?: string;
@@ -118,6 +120,8 @@ const LoanAccountSchema = new Schema<ILoanAccount>(
     applicationDate: { type: Date, default: Date.now },
     disbursementDate: Date,
     closingDate: Date,
+    paidUpToDate: Date,
+    nextDueDate: Date,
     status: {
       type: String,
       enum: ['pending_approval', 'approved', 'disbursed', 'active', 'closed', 'rejected', 'overdue'],

@@ -167,6 +167,8 @@ export interface DepositAccount {
   termMonths?: number;
   openingDate: string;
   maturityDate?: string;
+  paidUpToDate?: string;
+  nextDueDate?: string;
   status: 'active' | 'matured' | 'closed';
   balance: number;
   transactions?: SavingsTransaction[];
@@ -226,6 +228,8 @@ export interface LoanAccount {
   installmentType: 'Daily' | 'Weekly' | 'Monthly';
   disbursementDate: string;
   applicationDate?: string;
+  paidUpToDate?: string;
+  nextDueDate?: string;
   approvedBy?: string;
   disbursedBy?: string;
   status: 'active' | 'pending_approval' | 'approved' | 'disbursed' | 'closed' | 'rejected' | 'overdue' | string;

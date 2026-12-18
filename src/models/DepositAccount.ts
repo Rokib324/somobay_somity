@@ -54,6 +54,8 @@ export interface IDepositAccount extends Document {
   termMonths?: number;
   openingDate: Date;
   maturityDate?: Date;
+  paidUpToDate?: Date;
+  nextDueDate?: Date;
   status: 'active' | 'matured' | 'closed';
   balance: number;
   transactions: ITransaction[];
@@ -138,6 +140,8 @@ const DepositAccountSchema = new Schema<IDepositAccount>(
     termMonths: Number,
     openingDate: { type: Date, default: Date.now },
     maturityDate: Date,
+    paidUpToDate: Date,
+    nextDueDate: Date,
     status: { type: String, enum: ['active', 'matured', 'closed'], default: 'active' },
     balance: { type: Number, default: 0 },
     transactions: [TransactionSchema],
