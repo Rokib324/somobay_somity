@@ -11,6 +11,11 @@ import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { createWithSequentialCode, approvalNoSequence, isDuplicateKeyError } from '@/lib/sequence';
 import { sendTransactionSms } from '@/lib/sms';
+import {
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+} from '@/lib/accounting';
 
 const ALLOWED_PAYMENT_METHODS = [
   'Cash',
@@ -538,6 +543,42 @@ export async function PUT(req: NextRequest) {
         reqDoc.approvalDate = now;
         reqDoc.remainingBalance = newBalance;
         await reqDoc.save(mongoSession ? { session: mongoSession } : undefined);
+
+        const cashOrBankHead = await resolveCashOrBankHead(reqDoc.paymentMethod || 'Cash', mongoSession);
+        const liabilityHead = await resolveDepositLiabilityHead(reqDoc.schemeType, mongoSession);
+        await postBalancedVoucher({
+          type: 'payment',
+          date: now,
+          entries: [
+            {
+              accountCode: liabilityHead.code,
+              accountName: liabilityHead.name,
+              debit: reqDoc.amount,
+              credit: 0,
+              narration: `Savings withdrawal from ${reqDoc.accountNo} (${reqDoc.schemeType})`,
+            },
+            {
+              accountCode: cashOrBankHead.code,
+              accountName: cashOrBankHead.name,
+              debit: 0,
+              credit: reqDoc.amount,
+              narration: `Withdrawal payout via ${reqDoc.paymentMethod || 'Cash'} (${reqDoc.requestNo})`,
+            },
+          ],
+          narration: `Withdrawal disbursement ${reqDoc.requestNo} — ${reqDoc.memberName} (${reqDoc.accountNo})`,
+          preparedBy: reqDoc.appliedBy || sessionUser.name,
+          makerId: reqDoc.appliedById,
+          approvedBy: sessionUser.name,
+          approvedById: sessionUser.id,
+          branch: reqDoc.branch,
+          status: 'posted',
+          sourceModule: 'withdrawal',
+          sourceRef: reqDoc.requestNo,
+          memberId: reqDoc.memberId,
+          paymentMethod: reqDoc.paymentMethod || 'Cash',
+          paymentReference: reqDoc.paymentReference || undefined,
+          session: mongoSession,
+        });
 
         await Approval.findOneAndUpdate(
           { entityId: reqDoc._id, entityModel: 'WithdrawalRequest', status: 'pending' },

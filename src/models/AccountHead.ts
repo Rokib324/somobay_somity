@@ -9,6 +9,8 @@ export interface IAccountHead extends Document {
   balance: number;
   status: 'active' | 'inactive';
   description?: string;
+  isSystem?: boolean;
+  systemTag?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -27,6 +29,8 @@ const AccountHeadSchema = new Schema<IAccountHead>(
     balance: { type: Number, default: 0 },
     status: { type: String, enum: ['active', 'inactive'], default: 'active' },
     description: String,
+    isSystem: { type: Boolean, default: false },
+    systemTag: String,
   },
   { timestamps: true }
 );

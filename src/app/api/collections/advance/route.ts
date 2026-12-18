@@ -19,6 +19,12 @@ import {
 import { resolveLoanSchedule } from '@/lib/loan-calculator';
 import { resolveSavingsSchedule } from '@/lib/savings-calculator';
 import { sendTransactionSms } from '@/lib/sms';
+import {
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+  resolveLoanReceivableHead,
+} from '@/lib/accounting';
 import type { DepositAccount as DepositAccountType, LoanAccount as LoanAccountType } from '@/types';
 
 const ALLOWED_PAYMENT_METHODS = [
@@ -548,6 +554,79 @@ export async function POST(req: NextRequest) {
         ],
         mongoSession ? { session: mongoSession } : undefined
       );
+
+      const cashOrBankHead = await resolveCashOrBankHead(paymentMethod, mongoSession);
+      const glEntries: Array<{
+        accountCode: string;
+        accountName?: string;
+        debit: number;
+        credit: number;
+        narration?: string;
+      }> = [
+        {
+          accountCode: cashOrBankHead.code,
+          accountName: cashOrBankHead.name,
+          debit: totalAmount,
+          credit: 0,
+          narration: `Multi-account advance collection (${paymentMethod}) — ${receiptNo}`,
+        },
+      ];
+
+      for (const proj of processedProjections) {
+        if (proj.category === 'Loan') {
+          const loanPrincipal = Math.round((proj.principalPortion || 0) * 100) / 100;
+          const loanInterest = Math.round((proj.interestPortion || 0) * 100) / 100;
+          const remainder = Math.round((proj.paymentAmount - loanPrincipal - loanInterest) * 100) / 100;
+          const effectivePrincipal = loanPrincipal + (remainder > 0 ? remainder : 0);
+
+          if (effectivePrincipal > 0) {
+            const loanHead = await resolveLoanReceivableHead(proj.accountTitle, mongoSession);
+            glEntries.push({
+              accountCode: loanHead.code,
+              accountName: loanHead.name,
+              debit: 0,
+              credit: effectivePrincipal,
+              narration: `Loan principal recovery (${proj.accountNo})`,
+            });
+          }
+          if (loanInterest > 0) {
+            glEntries.push({
+              accountCode: '4100',
+              accountName: 'Loan Interest Income',
+              debit: 0,
+              credit: loanInterest,
+              narration: `Loan interest income (${proj.accountNo})`,
+            });
+          }
+        } else {
+          const depHead = await resolveDepositLiabilityHead(proj.accountTitle, mongoSession);
+          glEntries.push({
+            accountCode: depHead.code,
+            accountName: depHead.name,
+            debit: 0,
+            credit: proj.paymentAmount,
+            narration: `Advance ${proj.category} deposit (${proj.accountNo})`,
+          });
+        }
+      }
+
+      await postBalancedVoucher({
+        type: 'receipt',
+        date: now,
+        entries: glEntries,
+        narration: `Advance Collection ${receiptNo} — ${member.name} (Loan: ৳${loanTotalAmount}, Savings: ৳${savingsTotalAmount}, DPS: ৳${dpsTotalAmount})`,
+        preparedBy: sessionUser.name,
+        makerId: sessionUser.id,
+        branch: member.branch || sessionUser.branch || 'Main Branch',
+        status: 'posted',
+        sourceModule: 'advance_collection',
+        sourceRef: receiptNo,
+        memberId: member._id,
+        paymentMethod,
+        paymentReference: paymentReference || undefined,
+        idempotencyKey: idempotencyKey ? `${idempotencyKey}:voucher` : undefined,
+        session: mongoSession,
+      });
 
       await AuditLog.create(
         [

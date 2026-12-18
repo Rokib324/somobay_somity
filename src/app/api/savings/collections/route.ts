@@ -8,6 +8,11 @@ import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { nextSequentialCode, isDuplicateKeyError } from '@/lib/sequence';
 import { sendTransactionSms } from '@/lib/sms';
+import {
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+} from '@/lib/accounting';
 
 const ALLOWED_PAYMENT_METHODS: PaymentMethodType[] = [
   'Cash',
@@ -354,6 +359,51 @@ export async function POST(req: NextRequest) {
         { $inc: { totalDeposit: totalAmount } },
         mongoSession ? { session: mongoSession } : undefined
       );
+
+      const cashOrBankHead = await resolveCashOrBankHead(paymentMethod, mongoSession);
+      const glEntries: Array<{
+        accountCode: string;
+        accountName?: string;
+        debit: number;
+        credit: number;
+        narration?: string;
+      }> = [
+        {
+          accountCode: cashOrBankHead.code,
+          accountName: cashOrBankHead.name,
+          debit: totalAmount,
+          credit: 0,
+          narration: `Savings collection (${paymentMethod}) — ${member.name} (${receiptNo})`,
+        },
+      ];
+      for (const summary of lineSummaries) {
+        const liabilityHead = await resolveDepositLiabilityHead(summary.accountType, mongoSession);
+        glEntries.push({
+          accountCode: liabilityHead.code,
+          accountName: liabilityHead.name,
+          debit: 0,
+          credit: summary.collectedAmount,
+          narration: `${summary.accountType} ${summary.accountNo} collection`,
+        });
+      }
+
+      await postBalancedVoucher({
+        type: 'receipt',
+        date: now,
+        entries: glEntries,
+        narration: `Savings Collection ${receiptNo} — ${member.name} (${member.accountNo}) via ${paymentMethod}`,
+        preparedBy: sessionUser.name,
+        makerId: sessionUser.id,
+        branch: member.branch || sessionUser.branch || 'Main Branch',
+        status: 'posted',
+        sourceModule: 'collection',
+        sourceRef: receiptNo,
+        memberId: member._id,
+        paymentMethod,
+        paymentReference: paymentReference || undefined,
+        idempotencyKey: idempotencyKey ? `${idempotencyKey}:voucher` : undefined,
+        session: mongoSession,
+      });
 
       await AuditLog.create(
         [

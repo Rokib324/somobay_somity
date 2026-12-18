@@ -20,6 +20,8 @@ export interface ICollection extends Document {
   type: 'savings' | 'loan_installment' | 'advance' | 'withdrawal';
   accountId?: mongoose.Types.ObjectId;
   amount: number;
+  principalAmount?: number;
+  interestAmount?: number;
   batchTotalAmount?: number;
   receiptNo?: string;
   paymentMethod?: PaymentMethodType | string;
@@ -49,6 +51,8 @@ const CollectionSchema = new Schema<ICollection>(
     },
     accountId: { type: Schema.Types.ObjectId },
     amount: { type: Number, required: true },
+    principalAmount: Number,
+    interestAmount: Number,
     batchTotalAmount: Number,
     receiptNo: { type: String, index: true },
     paymentMethod: { type: String, default: 'Cash' },

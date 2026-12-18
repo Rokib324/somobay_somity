@@ -26,6 +26,9 @@ export default function PayrollPage() {
   const [loading, setLoading] = useState(true);
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
+  const [postedVoucher, setPostedVoucher] = useState<{ voucherNo: string; date: string; totalDebit: number } | null>(null);
+  const [postingPayroll, setPostingPayroll] = useState(false);
+  const [payrollMsg, setPayrollMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const fetchPayroll = async () => {
     setLoading(true);
@@ -35,8 +38,35 @@ export default function PayrollPage() {
       setPayroll(data.payroll ?? []);
       setTotalGross(data.totalGross ?? 0);
       setTotalNet(data.totalNet ?? 0);
+      setPostedVoucher(data.postedVoucher ?? null);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePostPayrollVoucher = async () => {
+    setPayrollMsg(null);
+    setPostingPayroll(true);
+    try {
+      const res = await fetch('/api/hr/payroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month, year, paymentMethod: 'Bank Transfer' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to post payroll voucher');
+      setPayrollMsg({
+        type: 'success',
+        text: `Payroll posted to General Ledger via Payment Voucher ${data.voucher?.voucherNo} (৳${Number(data.totalNet || 0).toLocaleString()}).`,
+      });
+      await fetchPayroll();
+    } catch (err: unknown) {
+      setPayrollMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to post payroll voucher',
+      });
+    } finally {
+      setPostingPayroll(false);
     }
   };
 
@@ -69,9 +99,34 @@ export default function PayrollPage() {
             <button onClick={fetchPayroll} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg">
               Generate
             </button>
+            {postedVoucher ? (
+              <span className="px-3 py-2 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-bold">
+                Posted: {postedVoucher.voucherNo}
+              </span>
+            ) : (
+              <button
+                onClick={handlePostPayrollVoucher}
+                disabled={postingPayroll || payroll.length === 0}
+                className="px-4 py-2 bg-slate-900 hover:bg-black text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+              >
+                {postingPayroll ? 'Posting to GL...' : 'Post Payroll Voucher'}
+              </button>
+            )}
           </div>
         }
       />
+
+      {payrollMsg && (
+        <div
+          className={`mb-4 p-3 rounded-xl border text-xs font-semibold ${
+            payrollMsg.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-700'
+          }`}
+        >
+          {payrollMsg.text}
+        </div>
+      )}
 
       {/* Summary */}
       <div className="grid grid-cols-3 gap-4 mb-6">

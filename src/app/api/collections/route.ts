@@ -4,6 +4,13 @@ import Collection from '@/models/Collection';
 import DepositAccount from '@/models/DepositAccount';
 import LoanAccount from '@/models/LoanAccount';
 import Member from '@/models/Member';
+import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
+import {
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+  resolveLoanReceivableHead,
+} from '@/lib/accounting';
 
 export async function GET(req: NextRequest) {
   try {
@@ -49,14 +56,25 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
+    if (!hasMinRole(sessionUser.role, 'Field Officer')) {
+      return NextResponse.json({ error: 'Forbidden — insufficient role.' }, { status: 403 });
+    }
+
     await connectDB();
     const body = await req.json();
-    const { type, accountId, amount, notes, collectedBy } = body;
+    const { type, accountId, amount, notes, collectedBy, paymentMethod = 'Cash', paymentReference } = body;
 
     const collAmount = Number(amount);
     if (!type || !accountId || isNaN(collAmount) || collAmount <= 0) {
       return NextResponse.json({ error: 'Valid collection type, account, and positive amount required' }, { status: 400 });
     }
+
+    const now = new Date();
+    const collectorLabel = sessionUser.name || collectedBy || 'Field Officer';
 
     // 1. Savings Deposit Collection
     if (type === 'savings') {
@@ -84,7 +102,7 @@ export async function POST(req: NextRequest) {
       await member.save();
 
       const record = await Collection.create({
-        date: new Date(),
+        date: now,
         memberId: member._id,
         memberName: member.name,
         accountNo: account.accountNo,
@@ -92,8 +110,44 @@ export async function POST(req: NextRequest) {
         type: 'savings',
         accountId: account._id,
         amount: collAmount,
-        collectedBy: collectedBy || 'Field Officer',
+        paymentMethod,
+        paymentReference,
+        collectedBy: collectorLabel,
+        collectedById: sessionUser.id,
         notes: notes || 'Deposit Collection',
+      });
+
+      const cashOrBankHead = await resolveCashOrBankHead(paymentMethod);
+      const liabilityHead = await resolveDepositLiabilityHead(account.type);
+      await postBalancedVoucher({
+        type: 'receipt',
+        date: now,
+        entries: [
+          {
+            accountCode: cashOrBankHead.code,
+            accountName: cashOrBankHead.name,
+            debit: collAmount,
+            credit: 0,
+            narration: `Counter deposit (${account.accountNo})`,
+          },
+          {
+            accountCode: liabilityHead.code,
+            accountName: liabilityHead.name,
+            debit: 0,
+            credit: collAmount,
+            narration: `${account.type} liability credit (${account.accountNo})`,
+          },
+        ],
+        narration: `Counter Deposit — ${member.name} (${account.accountNo})`,
+        preparedBy: collectorLabel,
+        makerId: sessionUser.id,
+        branch: member.branch || 'Main Branch',
+        status: 'posted',
+        sourceModule: 'collection',
+        sourceRef: String(record._id),
+        memberId: member._id,
+        paymentMethod,
+        paymentReference,
       });
 
       return NextResponse.json(record, { status: 201 });
@@ -131,7 +185,7 @@ export async function POST(req: NextRequest) {
       await member.save();
 
       const record = await Collection.create({
-        date: new Date(),
+        date: now,
         memberId: member._id,
         memberName: member.name,
         accountNo: account.accountNo,
@@ -139,8 +193,44 @@ export async function POST(req: NextRequest) {
         type: 'withdrawal',
         accountId: account._id,
         amount: collAmount,
-        collectedBy: collectedBy || 'Cash Officer',
+        paymentMethod,
+        paymentReference,
+        collectedBy: collectorLabel,
+        collectedById: sessionUser.id,
         notes: notes || 'Withdrawal Collection',
+      });
+
+      const cashOrBankHead = await resolveCashOrBankHead(paymentMethod);
+      const liabilityHead = await resolveDepositLiabilityHead(account.type);
+      await postBalancedVoucher({
+        type: 'payment',
+        date: now,
+        entries: [
+          {
+            accountCode: liabilityHead.code,
+            accountName: liabilityHead.name,
+            debit: collAmount,
+            credit: 0,
+            narration: `Counter withdrawal (${account.accountNo})`,
+          },
+          {
+            accountCode: cashOrBankHead.code,
+            accountName: cashOrBankHead.name,
+            debit: 0,
+            credit: collAmount,
+            narration: `Cash/Bank payout (${paymentMethod})`,
+          },
+        ],
+        narration: `Counter Withdrawal — ${member.name} (${account.accountNo})`,
+        preparedBy: collectorLabel,
+        makerId: sessionUser.id,
+        branch: member.branch || 'Main Branch',
+        status: 'posted',
+        sourceModule: 'withdrawal',
+        sourceRef: String(record._id),
+        memberId: member._id,
+        paymentMethod,
+        paymentReference,
       });
 
       return NextResponse.json(record, { status: 201 });
@@ -154,6 +244,13 @@ export async function POST(req: NextRequest) {
       const member = await Member.findById(loan.memberId);
       if (!member) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
 
+      const interestRatio =
+        loan.totalAmount > 0 && loan.interestAmount > 0
+          ? Math.min(0.95, Math.max(0, loan.interestAmount / loan.totalAmount))
+          : 0;
+      const interestPart = Math.round(collAmount * interestRatio * 100) / 100;
+      const principalPart = Math.round((collAmount - interestPart) * 100) / 100;
+
       loan.paidAmount = (loan.paidAmount || 0) + collAmount;
       loan.dueAmount = Math.max(0, (loan.dueAmount || 0) - collAmount);
       if (loan.dueAmount <= 0) {
@@ -161,11 +258,11 @@ export async function POST(req: NextRequest) {
       }
       await loan.save();
 
-      member.totalLoan = Math.max(0, (member.totalLoan || 0) - collAmount);
+      member.totalLoan = Math.max(0, (member.totalLoan || 0) - principalPart);
       await member.save();
 
       const record = await Collection.create({
-        date: new Date(),
+        date: now,
         memberId: member._id,
         memberName: member.name,
         accountNo: loan.loanNo,
@@ -173,8 +270,65 @@ export async function POST(req: NextRequest) {
         type: 'loan_installment',
         accountId: loan._id,
         amount: collAmount,
-        collectedBy: collectedBy || 'Field Officer',
+        principalAmount: principalPart,
+        interestAmount: interestPart,
+        paymentMethod,
+        paymentReference,
+        collectedBy: collectorLabel,
+        collectedById: sessionUser.id,
         notes: notes || 'Loan Installment Collection',
+      });
+
+      const cashOrBankHead = await resolveCashOrBankHead(paymentMethod);
+      const loanHead = await resolveLoanReceivableHead(loan.productName);
+      const loanEntries: Array<{
+        accountCode: string;
+        accountName?: string;
+        debit: number;
+        credit: number;
+        narration?: string;
+      }> = [
+        {
+          accountCode: cashOrBankHead.code,
+          accountName: cashOrBankHead.name,
+          debit: collAmount,
+          credit: 0,
+          narration: `Loan installment received (${loan.loanNo})`,
+        },
+      ];
+      if (principalPart > 0) {
+        loanEntries.push({
+          accountCode: loanHead.code,
+          accountName: loanHead.name,
+          debit: 0,
+          credit: principalPart,
+          narration: `Principal recovery (${loan.loanNo})`,
+        });
+      }
+      if (interestPart > 0) {
+        loanEntries.push({
+          accountCode: '4100',
+          accountName: 'Loan Interest Income',
+          debit: 0,
+          credit: interestPart,
+          narration: `Loan interest income (${loan.loanNo})`,
+        });
+      }
+
+      await postBalancedVoucher({
+        type: 'receipt',
+        date: now,
+        entries: loanEntries,
+        narration: `Loan Installment ${loan.loanNo} — ${member.name} (Principal ৳${principalPart}, Interest ৳${interestPart})`,
+        preparedBy: collectorLabel,
+        makerId: sessionUser.id,
+        branch: member.branch || 'Main Branch',
+        status: 'posted',
+        sourceModule: 'collection',
+        sourceRef: loan.loanNo,
+        memberId: member._id,
+        paymentMethod,
+        paymentReference,
       });
 
       return NextResponse.json(record, { status: 201 });

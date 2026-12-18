@@ -12,6 +12,12 @@ import Voucher from '@/models/Voucher';
 import Leave from '@/models/Leave';
 import Attendance from '@/models/Attendance';
 import { sendTransactionSms } from '@/lib/sms';
+import {
+  approveAndPostPendingVoucher,
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+} from '@/lib/accounting';
 
 const ALLOWED_ROLES = [
   'Secretary', 'Vice Chairman', 'Chairman', 'Super Admin',
@@ -156,7 +162,7 @@ export async function PUT(
       approval.currentStage = 'completed';
       approval.finalApprovedBy = sessionUser.name;
       approval.finalApprovedAt = new Date();
-      await executeFinalApprovalEffects(approval, sessionUser.name, sessionUser.id);
+      await executeFinalApprovalEffects(approval, sessionUser.name, sessionUser.id, sessionUser.role);
       await approval.save();
       return NextResponse.json({ success: true, message: 'Final approval granted. All actions executed!', approval });
     } else {
@@ -191,7 +197,7 @@ async function terminateUnderlyingEntity(approval: any, reason: string) {
   }
 }
 
-async function executeFinalApprovalEffects(approval: any, approvedByName: string, approvedById?: string) {
+async function executeFinalApprovalEffects(approval: any, approvedByName: string, approvedById?: string, approvedByRole?: string) {
   try {
     if (approval.type === 'member') {
       await Member.findByIdAndUpdate(approval.entityId, { status: 'active' });
@@ -262,6 +268,41 @@ async function executeFinalApprovalEffects(approval: any, approvedByName: string
         request.remainingBalance = newBalance;
         await request.save();
 
+        const cashOrBankHead = await resolveCashOrBankHead(request.paymentMethod || 'Cash');
+        const liabilityHead = await resolveDepositLiabilityHead(request.schemeType);
+        await postBalancedVoucher({
+          type: 'payment',
+          date: now,
+          entries: [
+            {
+              accountCode: liabilityHead.code,
+              accountName: liabilityHead.name,
+              debit: request.amount,
+              credit: 0,
+              narration: `Approved withdrawal from ${request.accountNo} (${request.schemeType})`,
+            },
+            {
+              accountCode: cashOrBankHead.code,
+              accountName: cashOrBankHead.name,
+              debit: 0,
+              credit: request.amount,
+              narration: `Withdrawal payout via ${request.paymentMethod || 'Cash'} (${request.requestNo})`,
+            },
+          ],
+          narration: `Executive approved withdrawal ${request.requestNo} — ${request.memberName} (${request.accountNo})`,
+          preparedBy: request.appliedBy || approvedByName,
+          makerId: request.appliedById,
+          approvedBy: approvedByName,
+          approvedById,
+          branch: request.branch,
+          status: 'posted',
+          sourceModule: 'withdrawal',
+          sourceRef: request.requestNo,
+          memberId: request.memberId,
+          paymentMethod: request.paymentMethod || 'Cash',
+          paymentReference: request.paymentReference || undefined,
+        });
+
         if (member?.mobile) {
           await sendTransactionSms({
             recipient: request.memberName,
@@ -276,7 +317,12 @@ async function executeFinalApprovalEffects(approval: any, approvedByName: string
     } else if (approval.type === 'loan') {
       await LoanAccount.findByIdAndUpdate(approval.entityId, { status: 'approved', approvedBy: approvedByName });
     } else if (approval.type === 'voucher' || approval.type === 'transaction') {
-      await Voucher.findByIdAndUpdate(approval.entityId, { status: 'posted', approvedBy: approvedByName });
+      await approveAndPostPendingVoucher({
+        voucherId: String(approval.entityId),
+        actorName: approvedByName,
+        actorId: approvedById || '',
+        actorRole: approvedByRole || 'Chairman',
+      });
     } else if (approval.type === 'leave') {
       await Leave.findByIdAndUpdate(approval.entityId, { status: 'approved', approvedBy: approvedByName, approvalDate: new Date() });
     } else if (approval.type === 'manual_attendance') {

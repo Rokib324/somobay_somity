@@ -1,41 +1,47 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
-import Link from 'next/link';
 
-export default function ReportsCenterPage() {
-  const reportCards = [
-    { title: 'General Ledger Book', desc: 'Chronological list of all journal voucher entries.', href: '/accounts/general-ledger', icon: 'fa-book-bookmark', color: 'blue' },
-    { title: 'Trial Balance Statement', desc: 'Balanced summary of debit and credit ledgers.', href: '/accounts/trial-balance', icon: 'fa-scale-balanced', color: 'emerald' },
-    { title: 'Profit & Loss Statement', desc: 'Operating revenue vs expense statement.', href: '/accounts/profit-loss', icon: 'fa-chart-pie', color: 'purple' },
-    { title: 'Income Statement', desc: 'Detailed comprehensive income statement.', href: '/accounts/income-statement', icon: 'fa-file-contract', color: 'indigo' },
-    { title: 'Sub-Ledger Analysis', desc: 'Individual member and vendor sub-ledger report.', href: '/accounts/sub-ledger-report', icon: 'fa-table-list', color: 'amber' },
-    { title: 'Monthly Attendance Matrix', desc: 'Staff attendance and leave summary for payroll.', href: '/hr/attendance/monthly', icon: 'fa-calendar-days', color: 'rose' },
-  ];
+const REPORTS = [
+  { title: 'General Ledger Report', desc: 'Chronological double-entry audit trail across all GL heads', href: '/accounts/general-ledger', icon: 'fa-solid fa-book', color: 'text-blue-600 bg-blue-50' },
+  { title: 'Cash Book & Daily Closing', desc: 'Opening cash, inflows, outflows, contra transfers & vault closing', href: '/accounts/cash', icon: 'fa-solid fa-money-bill-wave', color: 'text-emerald-600 bg-emerald-50' },
+  { title: 'Bank Book & Reconciliation', desc: 'Bank statements, bank transfers & statement reconciliation', href: '/accounts/bank', icon: 'fa-solid fa-building-columns', color: 'text-indigo-600 bg-indigo-50' },
+  { title: 'Trial Balance', desc: 'Summary debit and credit closing balances across all ledgers', href: '/accounts/trial-balance', icon: 'fa-solid fa-scale-balanced', color: 'text-teal-600 bg-teal-50' },
+  { title: 'Balance Sheet & Loan Portfolio', desc: 'Assets vs Liabilities + Equity, Loan Principal & Interest Due, Branch P&L', href: '/accounts/periods', icon: 'fa-solid fa-landmark', color: 'text-purple-600 bg-purple-50' },
+  { title: 'Income & Expense Statement', desc: 'Operating revenue and expenses categorized by accounting period', href: '/accounts/income-statement', icon: 'fa-solid fa-file-invoice-dollar', color: 'text-amber-600 bg-amber-50' },
+  { title: 'Profit & Loss Statement', desc: 'Cumulative profit, surplus & operating expenditure summary', href: '/accounts/profit-loss', icon: 'fa-solid fa-chart-line', color: 'text-rose-600 bg-rose-50' },
+  { title: 'Member Ledger Report', desc: 'Member-wise savings, loans, and complete transaction statement', href: '/accounts/sub-ledger-report', icon: 'fa-solid fa-id-card', color: 'text-cyan-600 bg-cyan-50' },
+  { title: 'Loan Overdue Recovery List', desc: 'Actionable installments due recovery tracker', href: '/collections/due', icon: 'fa-solid fa-triangle-exclamation', color: 'text-amber-600 bg-amber-50' },
+  { title: 'Payroll & Salary Sheet', desc: 'Monthly salary disbursement breakdown & GL payroll posting', href: '/hr/payroll', icon: 'fa-solid fa-money-check-dollar', color: 'text-emerald-600 bg-emerald-50' },
+  { title: 'Monthly Attendance Summary', desc: 'Employee attendance rates and absence logs', href: '/hr/attendance/monthly', icon: 'fa-solid fa-user-check', color: 'text-indigo-600 bg-indigo-50' },
+];
 
+export default function ReportsPage() {
   return (
     <AppLayout>
       <PageHeader
-        title="Centralized ERP Financial & Operations Reports"
-        subtitle="Generate, print, and export accounting statements, loan collection sheets, and audit reports."
+        title="Financial & Management Reports"
+        subtitle="Audit-ready double-entry statements, cash/bank books, member ledgers, and operational summaries."
         breadcrumbs={[{ label: 'Reports' }]}
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {reportCards.map((r, idx) => (
-          <Link key={idx} href={r.href} className="bg-white rounded-xl border border-slate-200 p-6 card-shadow hover:border-blue-500 hover:shadow-lg transition-all group block">
-            <div className="flex items-center gap-4 mb-3">
-              <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-xl group-hover:scale-110 transition-transform">
-                <i className={`fa-solid ${r.icon}`}></i>
-              </div>
-              <div>
-                <h3 className="font-extrabold text-slate-900 text-sm group-hover:text-blue-600 transition-colors">{r.title}</h3>
-                <span className="text-[10px] text-blue-600 font-bold uppercase tracking-wider">Generate PDF / Print →</span>
-              </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {REPORTS.map((r) => (
+          <Link
+            key={r.title}
+            href={r.href}
+            className="bg-white rounded-xl border border-slate-200 p-5 card-shadow hover:border-blue-400 hover:shadow-lg transition-all flex items-start gap-4"
+          >
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 ${r.color}`}>
+              <i className={r.icon} />
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">{r.desc}</p>
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">{r.title}</h3>
+              <p className="text-xs text-slate-500 mt-1">{r.desc}</p>
+            </div>
           </Link>
         ))}
       </div>

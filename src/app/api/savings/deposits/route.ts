@@ -10,6 +10,11 @@ import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { createWithSequentialCode } from '@/lib/sequence';
 import { buildInitialSavingsSchedule } from '@/lib/savings-calculator';
 import {
+  postBalancedVoucher,
+  resolveCashOrBankHead,
+  resolveDepositLiabilityHead,
+} from '@/lib/accounting';
+import {
   normalizeMobile,
   isValidMobile,
   normalizeIdentityId,
@@ -477,6 +482,7 @@ export async function POST(req: NextRequest) {
       );
 
       if (openingDeposit > 0) {
+        const openingPayMethod = String(body.paymentMethod || 'Cash');
         await Collection.create(
           [
             {
@@ -489,12 +495,46 @@ export async function POST(req: NextRequest) {
               accountId: depositDoc._id,
               amount: openingDeposit,
               collectedBy: sessionUser.name,
+              paymentMethod: openingPayMethod,
               reference: receiptRef,
               notes: `Opening deposit for ${depositDoc.accountNo} (${accountType})`,
             },
           ],
           mongoSession ? { session: mongoSession } : undefined
         );
+
+        const cashOrBankHead = await resolveCashOrBankHead(openingPayMethod, mongoSession);
+        const liabilityHead = await resolveDepositLiabilityHead(accountType, mongoSession);
+        await postBalancedVoucher({
+          type: 'receipt',
+          date: openingDate,
+          entries: [
+            {
+              accountCode: cashOrBankHead.code,
+              accountName: cashOrBankHead.name,
+              debit: openingDeposit,
+              credit: 0,
+              narration: `Opening deposit received (${openingPayMethod}) for ${depositDoc.accountNo}`,
+            },
+            {
+              accountCode: liabilityHead.code,
+              accountName: liabilityHead.name,
+              debit: 0,
+              credit: openingDeposit,
+              narration: `${accountType} deposit liability (${depositDoc.accountNo})`,
+            },
+          ],
+          narration: `Savings opening deposit: ${depositDoc.accountNo} (${accountType}) — ${resolvedMemberName}`,
+          preparedBy: sessionUser.name,
+          makerId: sessionUser.id,
+          branch: resolvedBranch,
+          status: 'posted',
+          sourceModule: 'savings',
+          sourceRef: receiptRef,
+          memberId: targetMemberId,
+          paymentMethod: openingPayMethod,
+          session: mongoSession,
+        });
       }
 
       await AuditLog.create(

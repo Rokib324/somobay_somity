@@ -6,6 +6,10 @@ import Member from '@/models/Member';
 import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { buildLoanSchedule } from '@/lib/loan-calculator';
+import {
+  postBalancedVoucher,
+  resolveLoanReceivableHead,
+} from '@/lib/accounting';
 
 // GET loans ready for disbursement or already disbursed
 export async function GET(req: NextRequest) {
@@ -96,6 +100,38 @@ export async function POST(req: NextRequest) {
 
     await Member.findByIdAndUpdate(loan.memberId, {
       $inc: { totalLoan: loan.principalAmount },
+    });
+
+    const loanAssetHead = await resolveLoanReceivableHead(loan.productName);
+    await postBalancedVoucher({
+      type: 'payment',
+      date: now,
+      entries: [
+        {
+          accountCode: loanAssetHead.code,
+          accountName: loanAssetHead.name,
+          debit: loan.principalAmount,
+          credit: 0,
+          narration: `Loan principal disbursed (${loan.loanNo} — ${loan.memberName})`,
+        },
+        {
+          accountCode: '1101',
+          accountName: 'Cash in Hand',
+          debit: 0,
+          credit: loan.principalAmount,
+          narration: `Loan cash disbursement (${loan.loanNo})`,
+        },
+      ],
+      narration: `Loan Disbursement ${loan.loanNo} (${loan.productName}) — ${loan.memberName}`,
+      preparedBy: loan.approvedBy || sessionUser.name,
+      approvedBy: sessionUser.name,
+      approvedById: sessionUser.id,
+      branch: loan.branch || sessionUser.branch || 'Main Branch',
+      status: 'posted',
+      sourceModule: 'loan_disbursement',
+      sourceRef: loan.loanNo,
+      memberId: loan.memberId,
+      paymentMethod: 'Cash',
     });
 
     await AuditLog.create({
