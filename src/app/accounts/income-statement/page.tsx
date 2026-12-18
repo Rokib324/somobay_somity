@@ -160,6 +160,7 @@ export default function IncomeStatementPage() {
               <h4 className="text-xs font-bold text-emerald-700 uppercase tracking-wider mb-3">
                 Operating Income Heads
               </h4>
+              <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 text-[10px] uppercase">
                   <tr>
@@ -187,12 +188,14 @@ export default function IncomeStatementPage() {
                   </tr>
                 </tfoot>
               </table>
+              </div>
             </div>
 
             <div>
               <h4 className="text-xs font-bold text-rose-700 uppercase tracking-wider mb-3">
                 Operating Expense Heads
               </h4>
+              <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 text-[10px] uppercase">
                   <tr>
@@ -220,6 +223,7 @@ export default function IncomeStatementPage() {
                   </tr>
                 </tfoot>
               </table>
+              </div>
             </div>
 
             <div className="pt-4 border-t-2 border-slate-200 flex justify-between items-center text-base font-black text-slate-900">

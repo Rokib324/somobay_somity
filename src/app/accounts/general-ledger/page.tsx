@@ -122,7 +122,7 @@ export default function GeneralLedgerPage() {
 
       {/* Filter Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 card-shadow mb-6 flex flex-wrap gap-3 items-end print:hidden">
-        <div className="min-w-[230px] flex-1">
+        <div className="w-full sm:min-w-[230px] sm:flex-1">
           <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">GL Account Head</label>
           <select
             value={accountCode}

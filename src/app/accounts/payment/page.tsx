@@ -424,8 +424,8 @@ export default function VoucherManagementPage() {
         </div>
 
         {/* Double-Entry Lines Table */}
-        <div className="border border-slate-200 rounded-xl overflow-hidden">
-          <table className="w-full text-left text-xs">
+        <div className="border border-slate-200 rounded-xl overflow-x-auto">
+          <table className="w-full min-w-[600px] text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-bold">
               <tr>
                 <th className="py-2.5 px-3">GL Account Head *</th>
@@ -757,6 +757,7 @@ export default function VoucherManagementPage() {
               <span className="text-slate-900">{previewVoucher.narration}</span>
             </div>
 
+            <div className="overflow-x-auto">
             <table className="w-full border border-slate-200 text-left">
               <thead className="bg-slate-100 border-b border-slate-200 font-bold">
                 <tr>
@@ -787,8 +788,9 @@ export default function VoucherManagementPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
 
-            <div className="grid grid-cols-3 gap-4 pt-8 text-center">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6 sm:pt-8 text-center">
               <div className="border-t border-slate-400 pt-1">
                 <p className="font-bold">{previewVoucher.preparedBy}</p>
                 <p className="text-[10px] text-slate-500">Prepared By (Maker)</p>

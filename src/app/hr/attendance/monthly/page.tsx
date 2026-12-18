@@ -165,7 +165,7 @@ export default function MonthlyAttendanceReportPage() {
             <select
               value={selectedEmpId}
               onChange={e => setSelectedEmpId(e.target.value)}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-300 min-w-[220px]"
+              className="w-full sm:w-auto sm:min-w-[220px] px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-300"
             >
               <option value="all">All Society Employees ({reports.length})</option>
               {reports.map(r => (

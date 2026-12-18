@@ -147,7 +147,7 @@ export default function SubLedgerReportPage() {
               setMemberId(e.target.value);
               fetchMemberLedger(e.target.value);
             }}
-            className="min-w-[280px] flex-1 max-w-md px-3 py-2 border border-slate-200 rounded-lg text-xs"
+            className="w-full sm:min-w-[260px] flex-1 sm:max-w-md px-3 py-2 border border-slate-200 rounded-lg text-xs"
           >
             {members.map((m) => (
               <option key={m._id} value={m._id}>
@@ -181,6 +181,7 @@ export default function SubLedgerReportPage() {
               <div className="p-4 border-b border-slate-100 bg-slate-50/50">
                 <h3 className="font-bold text-slate-800 text-sm">Member Savings & Deposit Accounts ({deposits.length})</h3>
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100/70 text-[10px] font-bold uppercase text-slate-600">
                   <tr>
@@ -207,12 +208,14 @@ export default function SubLedgerReportPage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="bg-white rounded-xl border border-slate-200 card-shadow overflow-hidden">
               <div className="p-4 border-b border-slate-100 bg-slate-50/50">
                 <h3 className="font-bold text-slate-800 text-sm">Member Loan Accounts ({loans.length})</h3>
               </div>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100/70 text-[10px] font-bold uppercase text-slate-600">
                   <tr>
@@ -241,6 +244,7 @@ export default function SubLedgerReportPage() {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
 

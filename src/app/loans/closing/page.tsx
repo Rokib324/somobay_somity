@@ -209,7 +209,7 @@ export default function LoanClosingPage() {
                     <Badge variant="warning">{selectedLoan.status.toUpperCase()}</Badge>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 pt-1 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
                     <div>
                       <span className="text-slate-400 block text-[10px]">Principal Disbursed:</span>
                       <span className="font-bold text-slate-800">৳ {selectedLoan.principalAmount.toLocaleString()}</span>

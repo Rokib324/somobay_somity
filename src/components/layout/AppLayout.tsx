@@ -8,7 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { RouteGuard } from '@/components/auth/RouteGuard';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user, isLoading } = useAuth();
   const router = useRouter();
   const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
@@ -36,12 +36,12 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   if (!user) return null;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col print:bg-white">
+    <div className="min-h-screen bg-slate-50 flex flex-col print:bg-white overflow-x-hidden">
       <Sidebar isOpen={sidebarOpen} toggleSidebar={toggleSidebar} />
-      <div className={`flex-1 flex flex-col transition-all duration-300 print:ml-0 ${sidebarOpen ? 'md:ml-[270px]' : 'ml-0'}`}>
+      <div className="flex-1 min-w-0 flex flex-col transition-all duration-300 md:ml-[270px] print:ml-0">
         <Header toggleSidebar={toggleSidebar} />
         <RouteGuard>
-          <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">{children}</main>
+          <main className="flex-1 p-3 sm:p-4 md:p-8 max-w-7xl w-full mx-auto min-w-0 print:p-0 print:max-w-none">{children}</main>
         </RouteGuard>
         <footer className="py-4 px-8 border-t border-slate-200 bg-white text-xs text-slate-500 text-center flex flex-col sm:flex-row justify-between items-center gap-2 print:hidden">
           <span>&copy; {new Date().getFullYear()} Somity Online ERP — Co-Operative Management System</span>

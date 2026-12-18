@@ -95,7 +95,7 @@ export default function DepositsPage() {
       />
 
       {createdBanner && (
-        <div className="mb-5 p-4 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center justify-between gap-3 text-xs text-emerald-900">
+        <div className="mb-5 p-4 bg-emerald-50 border border-emerald-300 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
           <div className="flex items-center gap-2.5 font-bold">
             <i className="fa-solid fa-circle-check text-emerald-600 text-base"></i>
             <span>

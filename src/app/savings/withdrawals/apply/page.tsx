@@ -855,7 +855,7 @@ export default function ApplyWithdrawalPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
             <div className="p-2.5 bg-slate-50 border rounded-lg">
               <span className="text-[10px] text-slate-400 block">Current</span>
               <strong className="font-mono">৳ {(selectedAccount?.balance || 0).toLocaleString()}</strong>

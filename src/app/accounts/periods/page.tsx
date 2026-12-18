@@ -540,7 +540,7 @@ export default function FinancialReportsAndPeriodsPage() {
                 placeholder="Closing notes or reconciliation confirmation..."
                 value={closingNotes}
                 onChange={(e) => setClosingNotes(e.target.value)}
-                className="flex-1 min-w-[240px] px-3 py-2 border border-slate-200 rounded-lg text-xs"
+                className="w-full sm:flex-1 sm:min-w-[240px] px-3 py-2 border border-slate-200 rounded-lg text-xs"
               />
               <button
                 onClick={() => handlePeriodAction(targetPeriodKey, 'close_period')}

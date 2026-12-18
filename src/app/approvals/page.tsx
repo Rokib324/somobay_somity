@@ -607,7 +607,7 @@ function ApprovalsContent() {
 
         {/* Filter Bar */}
         <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex-1 min-w-[240px] relative">
+          <div className="w-full sm:flex-1 sm:min-w-[240px] relative">
             <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
             <input
               type="text"

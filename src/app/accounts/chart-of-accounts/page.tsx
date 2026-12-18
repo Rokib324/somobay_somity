@@ -91,7 +91,7 @@ export default function ChartOfAccountsPage() {
       />
 
       {/* Group Balances Summary */}
-      <div className="grid grid-cols-5 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
         {['Asset', 'Liability', 'Equity', 'Income', 'Expense'].map(g => (
           <button
             key={g}
@@ -108,7 +108,7 @@ export default function ChartOfAccountsPage() {
       {showForm && (
         <div className="bg-white rounded-xl border border-blue-100 p-5 mb-5 card-shadow">
           <h3 className="font-bold text-slate-800 text-sm mb-4">Add New Account Head</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Account Code *</label>
               <input type="text" className={inputClass} value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} placeholder="e.g. 1103" />

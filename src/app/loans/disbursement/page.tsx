@@ -238,7 +238,7 @@ export default function LoanDisbursementPage() {
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 text-center">
           <p className="text-2xl font-black text-blue-700">{loans.length}</p>
           <p className="text-xs font-semibold text-blue-600 mt-1">

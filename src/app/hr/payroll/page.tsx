@@ -129,7 +129,7 @@ export default function PayrollPage() {
       )}
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-4">
           <p className="text-xs text-blue-600 font-semibold">Total Employees</p>
           <p className="text-xl font-black text-blue-700 mt-1">{payroll.length}</p>

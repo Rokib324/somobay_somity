@@ -738,7 +738,7 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
           {/* Active Loan Details (Loans taken by this Member) + Linked Loan Guarantors */}
           {loans.length > 0 && (
             <div className="bg-white rounded-xl border border-slate-200 p-6 card-shadow space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
                   <i className="fa-solid fa-hand-holding-dollar text-amber-600"></i>
                   Loans Taken By Member ({loans.length})

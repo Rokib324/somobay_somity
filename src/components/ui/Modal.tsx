@@ -49,30 +49,30 @@ export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, 
   // Rendered in a portal so the modal is isolated from the page's layout tree
   // (no expensive full-page backdrop-filter blur; only opacity/transform animate).
   return createPortal(
-    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
+        className="modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
       >
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-          <h3 className="text-lg font-bold text-slate-800">{title}</h3>
+        <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/50">
+          <h3 className="text-base sm:text-lg font-bold text-slate-800 truncate">{title}</h3>
           <button
             onClick={() => onCloseRef.current()}
             aria-label="Close"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-200 transition-colors"
+            className="w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-200 transition-colors"
           >
             <i className="fa-solid fa-xmark text-lg"></i>
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto overscroll-contain flex-1">{children}</div>
+        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain flex-1">{children}</div>
 
         {/* Modal Footer */}
-        {footer && <div className="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">{footer}</div>}
+        {footer && <div className="px-4 py-3 sm:px-6 sm:py-4 border-t border-slate-100 bg-slate-50 flex flex-wrap justify-end gap-2 sm:gap-3">{footer}</div>}
       </div>
     </div>,
     document.body

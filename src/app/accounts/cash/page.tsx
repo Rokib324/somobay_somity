@@ -349,7 +349,7 @@ export default function CashManagementPage() {
               <p className="font-bold text-emerald-900">
                 Daily Cash Closed by {closingRecord.closedBy} on {new Date(closingRecord.closedAt).toLocaleString()}
               </p>
-              <div className="grid grid-cols-3 gap-2 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
                 <div>
                   <span className="text-slate-500 block text-[10px]">Expected Closing</span>
                   <span className="font-bold">৳ {closingRecord.expectedClosingCash.toLocaleString()}</span>

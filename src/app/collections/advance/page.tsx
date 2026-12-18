@@ -1099,7 +1099,7 @@ export default function AdvanceCollectionPage() {
             </div>
           </div>
 
-          <div className="border border-slate-200 rounded-lg overflow-hidden">
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] text-slate-500 uppercase font-bold">

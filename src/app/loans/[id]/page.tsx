@@ -432,7 +432,7 @@ export default function LoanDetailsPage({ params }: { params: Promise<{ id: stri
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         {/* Borrower Card */}
         <div className="bg-white rounded-xl border border-slate-200 p-5 card-shadow space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
               <i className="fa-solid fa-user text-blue-600"></i>
               Borrower Member Details
@@ -481,7 +481,7 @@ export default function LoanDetailsPage({ params }: { params: Promise<{ id: stri
 
         {/* Personal Guarantor Card */}
         <div className="bg-white rounded-xl border border-slate-200 p-5 card-shadow space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
               <i className="fa-solid fa-user-shield text-indigo-600"></i>
               Personal Guarantor Particulars

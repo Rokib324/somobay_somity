@@ -670,7 +670,7 @@ export default function CreateSavingsAccountPage() {
 
                     {/* Member Existing Savings Accounts & Statuses */}
                     <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                           <i className="fa-solid fa-piggy-bank text-emerald-600"></i>
                           Existing Savings &amp; Deposit Accounts ({loadingAccounts ? '...' : memberDeposits.length})
@@ -688,7 +688,7 @@ export default function CreateSavingsAccountPage() {
                           {memberDeposits.map((acc) => (
                             <div
                               key={acc._id}
-                              className="p-2.5 bg-white border border-slate-200 rounded-lg text-xs flex items-center justify-between"
+                              className="p-2.5 bg-white border border-slate-200 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2"
                             >
                               <div>
                                 <Link

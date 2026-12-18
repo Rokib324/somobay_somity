@@ -88,7 +88,7 @@ export default function DueCollectionPage() {
       />
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-rose-50 border border-rose-100 rounded-xl p-4 text-center">
           <p className="text-2xl font-black text-rose-700">{dueLoans.length}</p>
           <p className="text-xs font-semibold text-rose-600 mt-1">Overdue Accounts</p>

@@ -70,7 +70,7 @@ export default function LoanApprovalsPage() {
       />
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-amber-50 border border-amber-100 rounded-xl p-4 text-center">
           <p className="text-2xl font-black text-amber-700">{loans.filter(l => l.status === 'pending_approval').length}</p>
           <p className="text-xs font-semibold text-amber-600 mt-1">Pending Approval</p>

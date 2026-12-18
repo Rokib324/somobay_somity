@@ -315,6 +315,9 @@ export const Sidebar = React.memo(function Sidebar({ isOpen, toggleSidebar }: { 
         sessionStorage.setItem('somity_sidebar_scroll', String(top));
       } catch {}
     }
+    if (isOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
+      toggleSidebar();
+    }
   };
 
   const toggleMenu = (key: string) => {
@@ -330,7 +333,15 @@ export const Sidebar = React.memo(function Sidebar({ isOpen, toggleSidebar }: { 
   const roleColor = user ? ROLE_COLORS[user.role] : '';
 
   return (
-    <aside className={`fixed top-0 left-0 bottom-0 z-40 bg-slate-900 text-slate-300 w-[270px] flex flex-col border-r border-slate-800 transition-transform duration-300 print:hidden ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
+    <>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/60 backdrop-blur-[1px] md:hidden print:hidden"
+          onClick={toggleSidebar}
+          aria-hidden="true"
+        />
+      )}
+      <aside className={`fixed top-0 left-0 bottom-0 z-40 bg-slate-900 text-slate-300 w-[270px] flex flex-col border-r border-slate-800 transition-transform duration-300 print:hidden ${isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
       {/* Brand Header */}
       <div className="h-16 px-5 flex items-center justify-between border-b border-slate-800 bg-slate-950/40">
         <Link href="/dashboard" onClick={handleNavClick} className="flex items-center gap-3">
@@ -453,5 +464,6 @@ export const Sidebar = React.memo(function Sidebar({ isOpen, toggleSidebar }: { 
         )}
       </div>
     </aside>
+    </>
   );
 });

@@ -452,7 +452,7 @@ export default function MembersListPage() {
               <input type="text" placeholder="17 digit Birth ID (optional)" className={inputClass} value={form.birthId} onChange={e => setForm(f => ({ ...f, birthId: e.target.value }))} />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Date of Birth</label>
               <input type="date" className={inputClass} value={form.dateOfBirth} onChange={e => setForm(f => ({ ...f, dateOfBirth: e.target.value }))} />

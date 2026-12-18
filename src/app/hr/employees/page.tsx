@@ -103,7 +103,7 @@ export default function EmployeesPage() {
       />
 
       {/* Summary Banner */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-purple-50 border border-purple-100 rounded-xl p-4">
           <p className="text-xs text-purple-600 font-semibold">Total Active Staff</p>
           <p className="text-xl font-black text-purple-700 mt-1">{employees.filter(e => e.status === 'active').length}</p>

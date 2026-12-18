@@ -275,7 +275,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 text-center">
               <div className="text-2xl font-black text-blue-700">{stats?.members.total ?? 0}</div>
               <div className="text-xs font-semibold text-blue-600 mt-1">Total Members</div>

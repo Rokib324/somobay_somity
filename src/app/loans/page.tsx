@@ -216,7 +216,7 @@ export default function LoansOverviewPage() {
       />
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-amber-50 border border-amber-100 rounded-xl p-4">
           <p className="text-xs text-amber-600 font-semibold">Total Outstanding</p>
           <p className="text-xl font-black text-amber-700 mt-1">৳ {totalOutstanding.toLocaleString()}</p>

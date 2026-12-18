@@ -62,7 +62,7 @@ export default function SMSHistoryPage() {
       />
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-4 text-center">
           <p className="text-2xl font-black text-emerald-700">{getCount('Delivered')}</p>
           <p className="text-xs text-emerald-600 font-semibold mt-1">Delivered</p>
