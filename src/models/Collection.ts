@@ -1,15 +1,32 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
+export type PaymentMethodType =
+  | 'Cash'
+  | 'bKash'
+  | 'Nagad'
+  | 'Rocket'
+  | 'Bank Transfer'
+  | 'Card/POS'
+  | 'Other Digital Payment';
+
 export interface ICollection extends Document {
   date: Date;
   memberId: mongoose.Types.ObjectId;
   memberName: string;
-  accountNo: string;
+  memberAccountNo?: string;
+  accountNo: string; // Saving / Loan account number (or legacy member accountNo)
+  accountType?: string;
   branch: string;
   type: 'savings' | 'loan_installment' | 'advance' | 'withdrawal';
   accountId?: mongoose.Types.ObjectId;
   amount: number;
+  batchTotalAmount?: number;
+  receiptNo?: string;
+  paymentMethod?: PaymentMethodType | string;
+  paymentReference?: string;
+  idempotencyKey?: string;
   collectedBy: string;
+  collectedById?: string;
   notes?: string;
   reference?: string;
   createdAt: Date;
@@ -21,7 +38,9 @@ const CollectionSchema = new Schema<ICollection>(
     date: { type: Date, default: Date.now },
     memberId: { type: Schema.Types.ObjectId, ref: 'Member', required: true },
     memberName: { type: String, required: true },
+    memberAccountNo: String,
     accountNo: { type: String, required: true },
+    accountType: String,
     branch: { type: String, required: true },
     type: {
       type: String,
@@ -30,7 +49,13 @@ const CollectionSchema = new Schema<ICollection>(
     },
     accountId: { type: Schema.Types.ObjectId },
     amount: { type: Number, required: true },
+    batchTotalAmount: Number,
+    receiptNo: { type: String, index: true },
+    paymentMethod: { type: String, default: 'Cash' },
+    paymentReference: String,
+    idempotencyKey: { type: String },
     collectedBy: { type: String, required: true },
+    collectedById: String,
     notes: String,
     reference: String,
   },
@@ -39,6 +64,11 @@ const CollectionSchema = new Schema<ICollection>(
 
 CollectionSchema.index({ date: -1 });
 CollectionSchema.index({ memberId: 1, date: -1 });
+CollectionSchema.index({ memberId: 1, type: 1, createdAt: -1 });
+CollectionSchema.index(
+  { idempotencyKey: 1, accountId: 1 },
+  { unique: true, sparse: true }
+);
 
 const Collection: Model<ICollection> =
   mongoose.models.Collection ||

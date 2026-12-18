@@ -16,16 +16,30 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ members: [] });
     }
 
-    const query: Record<string, unknown> = {
-      $or: [
-        { name: { $regex: q, $options: 'i' } },
-        { accountNo: { $regex: q, $options: 'i' } },
-        { mobile: { $regex: q, $options: 'i' } },
-        { nid: { $regex: q, $options: 'i' } },
-        { birthId: { $regex: q, $options: 'i' } },
-      ],
-    };
+    // Also match Savings / Deposit Account Number (e.g. DEP-0101) so search supports Account Number directly
+    const matchedDepositAccounts = await DepositAccount.find({
+      accountNo: { $regex: q, $options: 'i' },
+    })
+      .select('memberId')
+      .limit(15)
+      .lean();
 
+    const matchedMemberIdsFromDeposits = matchedDepositAccounts
+      .map((a) => a.memberId)
+      .filter(Boolean);
+
+    const orClauses: Record<string, unknown>[] = [
+      { name: { $regex: q, $options: 'i' } },
+      { accountNo: { $regex: q, $options: 'i' } },
+      { mobile: { $regex: q, $options: 'i' } },
+      { nid: { $regex: q, $options: 'i' } },
+      { birthId: { $regex: q, $options: 'i' } },
+    ];
+    if (matchedMemberIdsFromDeposits.length > 0) {
+      orClauses.push({ _id: { $in: matchedMemberIdsFromDeposits } });
+    }
+
+    const query: Record<string, unknown> = { $or: orClauses };
     if (statusFilter !== 'all') {
       query.status = statusFilter;
     }
@@ -34,13 +48,14 @@ export async function GET(req: NextRequest) {
     }
 
     const members = await Member.find(query).limit(15).lean();
+    const memberIds = members.map((m) => m._id);
 
-    const memberIds = members.map(m => m._id);
     const [accounts, guaranteedLoans] = await Promise.all([
       DepositAccount.find({
         memberId: { $in: memberIds },
-        status: 'active',
-      }).lean(),
+      })
+        .sort({ createdAt: 1 })
+        .lean(),
       LoanAccount.find({
         guarantorMemberId: { $in: memberIds },
         guarantorStatus: { $ne: 'terminated' },
@@ -51,14 +66,14 @@ export async function GET(req: NextRequest) {
     ]);
 
     const accountsByMember: Record<string, typeof accounts> = {};
-    accounts.forEach(acc => {
+    accounts.forEach((acc) => {
       const mid = acc.memberId.toString();
       if (!accountsByMember[mid]) accountsByMember[mid] = [];
       accountsByMember[mid].push(acc);
     });
 
     const guaranteedByMember: Record<string, { count: number; totalExposure: number }> = {};
-    guaranteedLoans.forEach(l => {
+    guaranteedLoans.forEach((l) => {
       if (!l.guarantorMemberId) return;
       const gid = l.guarantorMemberId.toString();
       if (!guaranteedByMember[gid]) guaranteedByMember[gid] = { count: 0, totalExposure: 0 };
@@ -66,7 +81,7 @@ export async function GET(req: NextRequest) {
       guaranteedByMember[gid].totalExposure += Number(l.dueAmount || l.principalAmount || 0);
     });
 
-    const enriched = members.map(m => {
+    const enriched = members.map((m) => {
       const mid = m._id.toString();
       return {
         ...m,
