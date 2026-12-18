@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IAccountHead extends Document {
   code: string;
@@ -34,6 +35,7 @@ const AccountHeadSchema = new Schema<IAccountHead>(
   },
   { timestamps: true }
 );
+attachEsSyncHooks(AccountHeadSchema, 'account_heads');
 
 const AccountHead: Model<IAccountHead> =
   mongoose.models.AccountHead ||

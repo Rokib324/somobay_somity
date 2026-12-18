@@ -15,33 +15,37 @@ export default function MemberSavingsSchedulesPage() {
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetch('/api/savings/deposits?limit=200')
-      .then((r) => r.json())
-      .then((d) => {
-        const list: DepositAccount[] = d.deposits || [];
-        setAccounts(list);
-        if (list.length > 0) {
-          setSelectedId(String(list[0]._id || list[0].id));
-        }
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
-  const filteredAccounts = accounts.filter((acc) => {
-    const q = searchText.trim().toLowerCase();
-    if (!q) return true;
-    const m = extractMemberInfo(acc.memberId, { name: acc.memberName });
-    return (
-      acc.accountNo.toLowerCase().includes(q) ||
-      (m.name || acc.memberName).toLowerCase().includes(q) ||
-      m.accountNo.toLowerCase().includes(q) ||
-      acc.type.toLowerCase().includes(q)
-    );
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (searchText.trim()) params.set('search', searchText.trim());
+      setLoading(true);
+      fetch(`/api/savings/deposits?${params.toString()}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => {
+          const list: DepositAccount[] = d.deposits || [];
+          setAccounts(list);
+          setSelectedId((prev) =>
+            list.some((a) => String(a._id || a.id) === prev)
+              ? prev
+              : list[0]
+              ? String(list[0]._id || list[0].id)
+              : ''
+          );
+        })
+        .catch(() => {})
+        .finally(() => {
+          setLoading(false);
+          setHasLoaded(true);
+        });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [searchText]);
 
   const selectedAccount =
-    accounts.find((a) => String(a._id || a.id) === selectedId) || filteredAccounts[0] || null;
+    accounts.find((a) => String(a._id || a.id) === selectedId) || accounts[0] || null;
 
   return (
     <AppLayout>
@@ -70,21 +74,17 @@ export default function MemberSavingsSchedulesPage() {
         }
       />
 
-      {loading ? (
+      {!hasLoaded && loading ? (
         <div className="flex items-center justify-center h-64">
           <div className="w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : accounts.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-400 text-xs">
-          No savings accounts recorded yet. Create a savings account first.
         </div>
       ) : (
         <div className="space-y-6">
           {/* Account Filter & Selector */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5 card-shadow grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 card-shadow grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                Filter by Member Name, Member ID, Saving ID, or Type
+                Search by Member Name, Member ID, Saving ID, or Type (Elasticsearch)
               </label>
               <input
                 type="text"
@@ -97,14 +97,14 @@ export default function MemberSavingsSchedulesPage() {
 
             <div>
               <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                Select Member Savings Account ({filteredAccounts.length})
+                Select Member Savings Account ({accounts.length})
               </label>
               <select
                 value={selectedAccount ? String(selectedAccount._id || selectedAccount.id) : ''}
                 onChange={(e) => setSelectedId(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
-                {filteredAccounts.map((acc) => {
+                {accounts.map((acc) => {
                   const idVal = String(acc._id || acc.id);
                   const m = extractMemberInfo(acc.memberId, { name: acc.memberName });
                   return (
@@ -117,6 +117,12 @@ export default function MemberSavingsSchedulesPage() {
               </select>
             </div>
           </div>
+
+          {!selectedAccount && !loading && (
+            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-400 text-xs">
+              No matching savings accounts found. Try clearing or adjusting your search query.
+            </div>
+          )}
 
           {selectedAccount && (
             <>

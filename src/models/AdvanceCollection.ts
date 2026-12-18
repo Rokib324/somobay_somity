@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IAdvanceCollectionItem {
   category: 'Loan' | 'Savings' | 'DPS';
@@ -99,6 +100,7 @@ const AdvanceCollectionSchema = new Schema<IAdvanceCollection>(
 );
 
 AdvanceCollectionSchema.index({ memberId: 1, collectionDate: -1 });
+attachEsSyncHooks(AdvanceCollectionSchema, 'advance_collections');
 
 const AdvanceCollection: Model<IAdvanceCollection> =
   mongoose.models.AdvanceCollection ||

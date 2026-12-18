@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export type PaymentMethodType =
   | 'Cash'
@@ -73,6 +74,7 @@ CollectionSchema.index(
   { idempotencyKey: 1, accountId: 1 },
   { unique: true, sparse: true }
 );
+attachEsSyncHooks(CollectionSchema, 'collections');
 
 const Collection: Model<ICollection> =
   mongoose.models.Collection ||

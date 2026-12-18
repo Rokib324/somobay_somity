@@ -154,7 +154,18 @@ export default function ChartOfAccountsPage() {
         </div>
       ) : (
         <DataTable
-          searchPlaceholder="Search by code, name..."
+          searchPlaceholder="Search by code, name via Elasticsearch..."
+          onSearch={(q) => {
+            const params = new URLSearchParams();
+            if (filterGroup && filterGroup !== 'All') params.set('group', filterGroup);
+            if (q.trim()) params.set('search', q.trim());
+            fetch(`/api/accounts/chart-of-accounts?${params.toString()}`)
+              .then((r) => r.json())
+              .then((d) => {
+                if (Array.isArray(d.accounts)) setAccounts(d.accounts);
+              })
+              .catch(() => {});
+          }}
           columns={[
             { header: 'Code', accessor: 'code', className: 'font-mono font-bold text-blue-600' },
             { header: 'Account Name', accessor: 'name', className: 'font-semibold text-slate-800' },

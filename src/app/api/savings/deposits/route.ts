@@ -22,6 +22,11 @@ import {
   calculateAgeYears,
   isValidEmail,
 } from '@/lib/validators';
+import {
+  esErrorResponse,
+  orderDocsByEsIds,
+  searchIndexIds,
+} from '@/lib/search-queries';
 
 export async function GET(req: NextRequest) {
   try {
@@ -34,32 +39,58 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.max(1, Math.min(200, parseInt(searchParams.get('limit') || '20', 10) || 20));
 
-    const query: Record<string, unknown> = {};
+    const totalBalancePromise = DepositAccount.aggregate([
+      { $match: { status: 'active' } },
+      { $group: { _id: null, total: { $sum: '$balance' } } },
+    ]);
+
     if (search) {
-      query.$or = [
-        { accountNo: { $regex: search, $options: 'i' } },
-        { memberName: { $regex: search, $options: 'i' } },
-        { type: { $regex: search, $options: 'i' } },
-      ];
+      const esRes = await searchIndexIds('deposit_accounts', {
+        queryText: search,
+        exactTerms: {
+          type: type || undefined,
+          status: status || undefined,
+          memberId: memberId && mongoose.Types.ObjectId.isValid(memberId) ? memberId : undefined,
+        },
+        from: (page - 1) * limit,
+        size: limit,
+      });
+
+      const [rawDeposits, totalBalance] = await Promise.all([
+        esRes.ids.length
+          ? DepositAccount.find({ _id: { $in: esRes.ids } })
+              .populate('memberId', 'accountNo name mobile nid birthId photo branch status dateOfBirth')
+              .populate('productId', 'code name interestRate minOpeningBalance minRequiredBalance withdrawalRules allowDuplicatePerMember')
+              .lean()
+          : Promise.resolve([]),
+        totalBalancePromise,
+      ]);
+
+      return NextResponse.json({
+        deposits: orderDocsByEsIds(rawDeposits, esRes.ids),
+        totalBalance: totalBalance[0]?.total ?? 0,
+        pagination: { total: esRes.total, page, limit, pages: Math.ceil(esRes.total / limit) },
+        searchMeta: { engine: 'elasticsearch', tookMs: esRes.tookMs },
+      });
     }
+
+    const query: Record<string, unknown> = {};
     if (type) query.type = type;
     if (status) query.status = status;
     if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
       query.memberId = memberId;
     }
 
-    const total = await DepositAccount.countDocuments(query);
-    const deposits = await DepositAccount.find(query)
-      .populate('memberId', 'accountNo name mobile nid birthId photo branch status dateOfBirth')
-      .populate('productId', 'code name interestRate minOpeningBalance minRequiredBalance withdrawalRules allowDuplicatePerMember')
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
-
-    const totalBalance = await DepositAccount.aggregate([
-      { $match: { status: 'active' } },
-      { $group: { _id: null, total: { $sum: '$balance' } } },
+    const [total, deposits, totalBalance] = await Promise.all([
+      DepositAccount.countDocuments(query),
+      DepositAccount.find(query)
+        .populate('memberId', 'accountNo name mobile nid birthId photo branch status dateOfBirth')
+        .populate('productId', 'code name interestRate minOpeningBalance minRequiredBalance withdrawalRules allowDuplicatePerMember')
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      totalBalancePromise,
     ]);
 
     return NextResponse.json({
@@ -67,8 +98,8 @@ export async function GET(req: NextRequest) {
       totalBalance: totalBalance[0]?.total ?? 0,
       pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
-  } catch {
-    return NextResponse.json({ error: 'Failed to fetch deposits' }, { status: 500 });
+  } catch (err) {
+    return esErrorResponse(err);
   }
 }
 

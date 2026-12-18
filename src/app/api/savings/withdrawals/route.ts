@@ -11,6 +11,7 @@ import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { createWithSequentialCode, approvalNoSequence, isDuplicateKeyError } from '@/lib/sequence';
 import { sendTransactionSms } from '@/lib/sms';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 import {
   postBalancedVoucher,
   resolveCashOrBankHead,
@@ -71,27 +72,40 @@ export async function GET(req: NextRequest) {
     const memberId = (searchParams.get('memberId') || '').trim();
     const accountId = (searchParams.get('accountId') || '').trim();
 
-    const query: Record<string, unknown> = {};
-    if (status) query.status = status;
-    if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
-      query.memberId = memberId;
-    }
-    if (accountId && mongoose.Types.ObjectId.isValid(accountId)) {
-      query.accountId = accountId;
-    }
+    let requests;
     if (search) {
-      query.$or = [
-        { requestNo: { $regex: search, $options: 'i' } },
-        { memberName: { $regex: search, $options: 'i' } },
-        { accountNo: { $regex: search, $options: 'i' } },
-        { memberAccountNo: { $regex: search, $options: 'i' } },
-      ];
-    }
+      try {
+        const esRes = await searchIndexIds('withdrawal_requests', {
+          queryText: search,
+          exactTerms: {
+            status: status || undefined,
+            memberId: memberId && mongoose.Types.ObjectId.isValid(memberId) ? memberId : undefined,
+            accountId: accountId && mongoose.Types.ObjectId.isValid(accountId) ? accountId : undefined,
+          },
+          size: 150,
+        });
+        const raw = esRes.ids.length
+          ? await WithdrawalRequest.find({ _id: { $in: esRes.ids } }).lean()
+          : [];
+        requests = orderDocsByEsIds(raw, esRes.ids);
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
+    } else {
+      const query: Record<string, unknown> = {};
+      if (status) query.status = status;
+      if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
+        query.memberId = memberId;
+      }
+      if (accountId && mongoose.Types.ObjectId.isValid(accountId)) {
+        query.accountId = accountId;
+      }
 
-    const requests = await WithdrawalRequest.find(query)
-      .sort({ createdAt: -1 })
-      .limit(150)
-      .lean();
+      requests = await WithdrawalRequest.find(query)
+        .sort({ createdAt: -1 })
+        .limit(150)
+        .lean();
+    }
 
     const [pendingCount, approvedCount, rejectedCount, cancelledCount] = await Promise.all([
       WithdrawalRequest.countDocuments({ status: 'Pending' }),

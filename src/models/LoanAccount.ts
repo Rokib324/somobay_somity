@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IInstallment {
   installmentNo?: number;
@@ -147,6 +148,7 @@ const LoanAccountSchema = new Schema<ILoanAccount>(
 );
 
 LoanAccountSchema.index({ memberName: 'text', loanNo: 'text' });
+attachEsSyncHooks(LoanAccountSchema, 'loan_accounts');
 
 delete (mongoose.models as Record<string, unknown>).LoanAccount;
 const LoanAccount: Model<ILoanAccount> =

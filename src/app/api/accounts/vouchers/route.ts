@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 import connectDB from '@/lib/db';
 import Voucher from '@/models/Voucher';
 import AccountHead from '@/models/AccountHead';
@@ -31,29 +32,45 @@ export async function GET(req: NextRequest) {
     const fromParam = searchParams.get('from');
     const toParam = searchParams.get('to');
 
-    const query: Record<string, unknown> = {};
-    if (type && type !== 'all') query.type = type;
-    if (status && status !== 'all') query.status = status;
-    if (branch && branch !== 'All') query.branch = branch;
-    if (fromParam || toParam) {
-      const range: Record<string, Date> = {};
-      if (fromParam) range.$gte = new Date(`${fromParam}T00:00:00`);
-      if (toParam) range.$lte = new Date(`${toParam}T23:59:59.999`);
-      query.date = range;
-    }
+    let vouchers;
     if (search) {
-      query.$or = [
-        { voucherNo: { $regex: search, $options: 'i' } },
-        { narration: { $regex: search, $options: 'i' } },
-        { sourceRef: { $regex: search, $options: 'i' } },
-        { preparedBy: { $regex: search, $options: 'i' } },
-      ];
-    }
+      try {
+        const esRes = await searchIndexIds('vouchers', {
+          queryText: search,
+          exactTerms: {
+            type: type && type !== 'all' ? type : undefined,
+            status: status && status !== 'all' ? status : undefined,
+            branch: branch && branch !== 'All' ? branch : undefined,
+          },
+          dateField: 'date',
+          dateFrom: fromParam ? new Date(`${fromParam}T00:00:00`) : undefined,
+          dateTo: toParam ? new Date(`${toParam}T23:59:59.999`) : undefined,
+          size: 150,
+        });
+        const rawVouchers = esRes.ids.length
+          ? await Voucher.find({ _id: { $in: esRes.ids } }).lean()
+          : [];
+        vouchers = orderDocsByEsIds(rawVouchers, esRes.ids);
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
+    } else {
+      const query: Record<string, unknown> = {};
+      if (type && type !== 'all') query.type = type;
+      if (status && status !== 'all') query.status = status;
+      if (branch && branch !== 'All') query.branch = branch;
+      if (fromParam || toParam) {
+        const range: Record<string, Date> = {};
+        if (fromParam) range.$gte = new Date(`${fromParam}T00:00:00`);
+        if (toParam) range.$lte = new Date(`${toParam}T23:59:59.999`);
+        query.date = range;
+      }
 
-    const vouchers = await Voucher.find(query)
-      .sort({ date: -1, createdAt: -1 })
-      .limit(150)
-      .lean();
+      vouchers = await Voucher.find(query)
+        .sort({ date: -1, createdAt: -1 })
+        .limit(150)
+        .lean();
+    }
 
     const [pendingCount, accounts] = await Promise.all([
       Voucher.countDocuments({ status: 'pending_approval' }),

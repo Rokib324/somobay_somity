@@ -8,6 +8,7 @@ import LoanAccount from '@/models/LoanAccount';
 import Voucher from '@/models/Voucher';
 import Leave from '@/models/Leave';
 import { createWithSequentialCode, approvalNoSequence } from '@/lib/sequence';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 
 /**
  * Role → Stage mapping.
@@ -220,19 +221,27 @@ export async function GET(req: NextRequest) {
     if (stage) query.currentStage = stage;
     if (status) query.status = status;
 
+    let matchedEsIds: string[] | null = null;
     if (search) {
-      query.$or = [
-        { approvalNo: { $regex: search, $options: 'i' } },
-        { title: { $regex: search, $options: 'i' } },
-        { referenceNo: { $regex: search, $options: 'i' } },
-        { memberName: { $regex: search, $options: 'i' } },
-        { memberAccountNo: { $regex: search, $options: 'i' } },
-        { empName: { $regex: search, $options: 'i' } },
-        { empCode: { $regex: search, $options: 'i' } },
-      ];
+      try {
+        const esRes = await searchIndexIds('approvals', {
+          queryText: search,
+          exactTerms: {
+            type: type || undefined,
+            currentStage: stage || undefined,
+            status: status || undefined,
+          },
+          size: 200,
+        });
+        matchedEsIds = esRes.ids;
+        query._id = { $in: matchedEsIds };
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
     }
 
-    const approvals = await Approval.find(query).sort({ createdAt: -1 }).lean();
+    const rawApprovals = await Approval.find(query).sort({ createdAt: -1 }).lean();
+    const approvals = matchedEsIds ? orderDocsByEsIds(rawApprovals, matchedEsIds) : rawApprovals;
     const allowedTypes = getAllowedTypesForRole(role);
 
     const [

@@ -123,6 +123,7 @@ export const MENU_CATALOG: MenuCatalogItem[] = [
   { slug: 'settings-users',        label: 'Manage Users',          href: '/settings/users',               parentSlug: 'settings',                  group: 'ADMIN & SYSTEM',          order: 3 },
   { slug: 'settings-privileges',   label: 'Menu Privilege Matrix', href: '/settings/privileges',          parentSlug: 'settings',                  group: 'ADMIN & SYSTEM',          order: 4 },
   { slug: 'settings-menus-add',    label: 'Add Menu Item',         href: '/settings/menus/add',           parentSlug: 'settings',                  group: 'ADMIN & SYSTEM',          order: 5 },
+  { slug: 'settings-search',       label: 'Elasticsearch Admin',   href: '/settings/search',              parentSlug: 'settings',                  group: 'ADMIN & SYSTEM',          order: 6 },
   { slug: 'reports',               label: 'Financial Reports',     href: '/reports',                      icon: 'fa-solid fa-file-invoice',        group: 'ADMIN & SYSTEM',          order: 3 },
 ];
 
@@ -147,7 +148,7 @@ export const DEFAULT_ROLE_SLUGS: Record<string, string[]> = {
     'sms', 'sms-send', 'sms-bulk', 'sms-history',
     'reports',
     'hr', 'hr-employees', 'hr-attendance', 'hr-attendance-monthly', 'hr-leave-list', 'hr-leave-apply',
-    'settings', 'settings-general', 'settings-branches',
+    'settings', 'settings-general', 'settings-branches', 'settings-search',
   ],
 
   'Treasurer': [
@@ -160,6 +161,7 @@ export const DEFAULT_ROLE_SLUGS: Record<string, string[]> = {
     'reports',
     'members', 'members-list',
     'loans', 'loans-list', 'loans-schedules',
+    'settings', 'settings-search',
   ],
 
   'Officer': [

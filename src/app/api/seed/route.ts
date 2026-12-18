@@ -567,8 +567,19 @@ export async function POST() {
     await Branch.findOneAndUpdate({ name: 'Gulshan Branch' }, { totalMembers: 2 });
     await Branch.findOneAndUpdate({ name: 'Mirpur Branch' }, { totalMembers: 1 });
 
+    // Sync seeded records to Elasticsearch (non-blocking if ES cluster is offline)
+    let elasticsearchSynced = false;
+    try {
+      const { reindexAllToElasticsearch } = await import('@/lib/search-sync');
+      await reindexAllToElasticsearch({ recreate: true });
+      elasticsearchSynced = true;
+    } catch (esErr) {
+      console.warn('[Seed ES sync skipped]:', esErr instanceof Error ? esErr.message : esErr);
+    }
+
     return NextResponse.json({
       success: true,
+      elasticsearchSynced,
       message: 'Database seeded successfully with realistic cooperative data!',
       data: {
         branches: 4,

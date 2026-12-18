@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IEmployee extends Document {
   empId: string;
@@ -40,6 +41,7 @@ const EmployeeSchema = new Schema<IEmployee>(
   },
   { timestamps: true }
 );
+attachEsSyncHooks(EmployeeSchema, 'employees');
 
 const Employee: Model<IEmployee> =
   mongoose.models.Employee || mongoose.model<IEmployee>('Employee', EmployeeSchema);

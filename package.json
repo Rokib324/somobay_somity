@@ -6,13 +6,18 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "search:start": "bash scripts/elasticsearch-local.sh start",
+    "search:stop": "bash scripts/elasticsearch-local.sh stop",
+    "search:status": "bash scripts/elasticsearch-local.sh status",
+    "search:reindex": "node scripts/reindex-elasticsearch.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@elastic/elasticsearch": "^8.17.0",
     "@types/bcryptjs": "^2.4.6",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",

@@ -9,12 +9,17 @@ import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { buildLoanSchedule } from '@/lib/loan-calculator';
 import { createWithSequentialCode, approvalNoSequence } from '@/lib/sequence';
+import {
+  esErrorResponse,
+  orderDocsByEsIds,
+  searchIndexIds,
+} from '@/lib/search-queries';
 
 export async function GET(req: NextRequest) {
   try {
     await connectDB();
     const { searchParams } = new URL(req.url);
-    const search = searchParams.get('search') || '';
+    const search = (searchParams.get('search') || '').trim();
     const status = searchParams.get('status') || '';
     const branch = searchParams.get('branch') || '';
     const memberId = searchParams.get('memberId') || '';
@@ -22,15 +27,57 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.max(1, Math.min(200, parseInt(searchParams.get('limit') || '20', 10) || 20));
 
-    const query: Record<string, unknown> = {};
+    const outstandingPromise = LoanAccount.aggregate([
+      { $match: { status: { $in: ['active', 'disbursed', 'overdue'] } } },
+      { $group: { _id: null, total: { $sum: '$dueAmount' } } },
+    ]);
+
     if (search) {
-      query.$or = [
-        { loanNo: { $regex: search, $options: 'i' } },
-        { memberName: { $regex: search, $options: 'i' } },
-        { guarantorName: { $regex: search, $options: 'i' } },
-        { guarantorAccountNo: { $regex: search, $options: 'i' } },
-      ];
+      const esRes = await searchIndexIds('loan_accounts', {
+        queryText: search,
+        exactTerms: {
+          status: status || undefined,
+          branch: branch || undefined,
+          memberId: memberId && mongoose.Types.ObjectId.isValid(memberId) ? memberId : undefined,
+          guarantorMemberId:
+            guarantorMemberId && mongoose.Types.ObjectId.isValid(guarantorMemberId)
+              ? guarantorMemberId
+              : undefined,
+        },
+        from: (page - 1) * limit,
+        size: limit,
+      });
+
+      const [rawLoans, outstanding] = await Promise.all([
+        esRes.ids.length
+          ? LoanAccount.find({
+              _id: { $in: esRes.ids },
+              ...(guarantorMemberId ? { guarantorStatus: { $ne: 'terminated' } } : {}),
+            })
+              .populate('memberId', 'accountNo name mobile nid branch photo status')
+              .populate(
+                'guarantorMemberId',
+                'accountNo name mobile nid address presentAddress occupation photo signature branch status totalDeposit'
+              )
+              .lean()
+          : Promise.resolve([]),
+        outstandingPromise,
+      ]);
+
+      return NextResponse.json({
+        loans: orderDocsByEsIds(rawLoans, esRes.ids),
+        totalOutstanding: outstanding[0]?.total ?? 0,
+        pagination: {
+          total: esRes.total,
+          page,
+          limit,
+          pages: Math.ceil(esRes.total / limit),
+        },
+        searchMeta: { engine: 'elasticsearch', tookMs: esRes.tookMs },
+      });
     }
+
+    const query: Record<string, unknown> = {};
     if (status) query.status = status;
     if (branch) query.branch = branch;
     if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
@@ -41,21 +88,19 @@ export async function GET(req: NextRequest) {
       query.guarantorStatus = { $ne: 'terminated' };
     }
 
-    const total = await LoanAccount.countDocuments(query);
-    const loans = await LoanAccount.find(query)
-      .populate('memberId', 'accountNo name mobile nid branch photo status')
-      .populate(
-        'guarantorMemberId',
-        'accountNo name mobile nid address presentAddress occupation photo signature branch status totalDeposit'
-      )
-      .sort({ applicationDate: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
-
-    const outstanding = await LoanAccount.aggregate([
-      { $match: { status: { $in: ['active', 'disbursed', 'overdue'] } } },
-      { $group: { _id: null, total: { $sum: '$dueAmount' } } },
+    const [total, loans, outstanding] = await Promise.all([
+      LoanAccount.countDocuments(query),
+      LoanAccount.find(query)
+        .populate('memberId', 'accountNo name mobile nid branch photo status')
+        .populate(
+          'guarantorMemberId',
+          'accountNo name mobile nid address presentAddress occupation photo signature branch status totalDeposit'
+        )
+        .sort({ applicationDate: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      outstandingPromise,
     ]);
 
     return NextResponse.json({
@@ -63,8 +108,8 @@ export async function GET(req: NextRequest) {
       totalOutstanding: outstanding[0]?.total ?? 0,
       pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
-  } catch {
-    return NextResponse.json({ error: 'Failed to fetch loans' }, { status: 500 });
+  } catch (err) {
+    return esErrorResponse(err);
   }
 }
 

@@ -3,6 +3,7 @@
 import React from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
+import Link from 'next/link';
 
 export default function SettingsOverviewPage() {
   return (
@@ -43,6 +44,25 @@ export default function SettingsOverviewPage() {
             Save System Configurations
           </button>
         </form>
+      </div>
+      <div className="mt-6 bg-white rounded-xl border border-slate-200 p-5 card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <i className="fa-solid fa-magnifying-glass-chart text-lg"></i>
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Elasticsearch Engine &amp; Index Management</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Monitor @elastic/elasticsearch cluster health, compare document counts, and run bulk reindex across all 10 ERP modules.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/settings/search"
+          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap text-center"
+        >
+          Open Search Admin &rarr;
+        </Link>
       </div>
     </AppLayout>
   );

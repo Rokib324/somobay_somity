@@ -12,6 +12,11 @@ import {
   isValidNidOrBirthId,
   isValidEmail,
 } from '@/lib/validators';
+import {
+  esErrorResponse,
+  orderDocsByEsIds,
+  searchIndexIds,
+} from '@/lib/search-queries';
 
 const EDIT_BLOCKED_ROLES = ['Field Employee'];
 
@@ -20,24 +25,43 @@ export async function GET(req: NextRequest) {
   try {
     await connectDB();
     const { searchParams } = new URL(req.url);
-    const search = searchParams.get('search') || '';
+    const search = (searchParams.get('search') || '').trim();
     const category = searchParams.get('category') || '';
     const branch = searchParams.get('branch') || '';
     const status = searchParams.get('status') || '';
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '20')));
-
-    const query: Record<string, unknown> = {};
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+    const limit = Math.min(500, Math.max(1, parseInt(searchParams.get('limit') || '20', 10)));
 
     if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { accountNo: { $regex: search, $options: 'i' } },
-        { mobile: { $regex: search, $options: 'i' } },
-        { nid: { $regex: search, $options: 'i' } },
-        { birthId: { $regex: search, $options: 'i' } },
-      ];
+      const esRes = await searchIndexIds('members', {
+        queryText: search,
+        exactTerms: {
+          category: category || undefined,
+          branch: branch || undefined,
+          status: status || undefined,
+        },
+        from: (page - 1) * limit,
+        size: limit,
+      });
+
+      const rawMembers = esRes.ids.length
+        ? await Member.find({ _id: { $in: esRes.ids } }).lean()
+        : [];
+      const members = orderDocsByEsIds(rawMembers, esRes.ids);
+
+      return NextResponse.json({
+        members,
+        pagination: {
+          total: esRes.total,
+          page,
+          limit,
+          pages: Math.ceil(esRes.total / limit),
+        },
+        searchMeta: { engine: 'elasticsearch', tookMs: esRes.tookMs },
+      });
     }
+
+    const query: Record<string, unknown> = {};
     if (category) query.category = category;
     if (branch) query.branch = branch;
     if (status) query.status = status;
@@ -58,8 +82,8 @@ export async function GET(req: NextRequest) {
         pages: Math.ceil(total / limit),
       },
     });
-  } catch {
-    return NextResponse.json({ error: 'Failed to fetch members' }, { status: 500 });
+  } catch (err) {
+    return esErrorResponse(err);
   }
 }
 

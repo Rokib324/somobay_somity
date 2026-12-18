@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { GlobalSearchModal } from '@/components/search/GlobalSearchModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { ROLE_ICONS, ROLE_COLORS } from '@/lib/auth-shared';
 import type { UserRole } from '@/models/User';
@@ -23,20 +24,50 @@ export const Header = React.memo(function Header({ toggleSidebar }: { toggleSide
     await logout();
   };
 
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, []);
+
   return (
+    <>
     <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 px-4 md:px-6 flex items-center justify-between shadow-sm print:hidden">
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2 sm:gap-4">
         <button onClick={toggleSidebar}
           className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors md:hidden">
           <i className="fa-solid fa-bars text-lg"></i>
         </button>
 
-        {/* Global Search Bar */}
-        <div className="relative hidden sm:block w-64 md:w-80">
+        {/* Mobile Global Search Trigger */}
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Open global Elasticsearch search"
+          className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors sm:hidden"
+        >
+          <i className="fa-solid fa-magnifying-glass text-sm"></i>
+        </button>
+
+        {/* Global Elasticsearch Search Trigger Bar */}
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="relative hidden sm:flex items-center justify-between w-64 md:w-80 lg:w-96 pl-9 pr-2.5 py-1.5 bg-slate-50 hover:bg-white border border-slate-200 hover:border-blue-300 rounded-lg text-xs text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all text-left"
+        >
           <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-          <input type="text" placeholder="Search accounts, members, vouchers..."
-            className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all" />
-        </div>
+          <span className="truncate">Search members, savings, loans, vouchers...</span>
+          <kbd className="hidden md:inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-semibold text-slate-500 shrink-0">
+            Ctrl K
+          </kbd>
+        </button>
       </div>
 
       <div className="flex items-center gap-3">
@@ -145,5 +176,7 @@ export const Header = React.memo(function Header({ toggleSidebar }: { toggleSide
         </div>
       </div>
     </header>
+    <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+    </>
   );
 });

@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface INominee {
   name: string;
@@ -168,6 +169,7 @@ const MemberSchema = new Schema<IMember>(
 );
 
 MemberSchema.index({ name: 'text', accountNo: 'text', mobile: 'text', nid: 'text', birthId: 'text' });
+attachEsSyncHooks(MemberSchema, 'members');
 
 delete (mongoose.models as Record<string, unknown>).Member;
 const Member: Model<IMember> =

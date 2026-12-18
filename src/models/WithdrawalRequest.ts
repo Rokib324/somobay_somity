@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IWithdrawalRequest extends Document {
   requestNo: string;
@@ -69,6 +70,7 @@ const WithdrawalRequestSchema = new Schema<IWithdrawalRequest>(
 
 WithdrawalRequestSchema.index({ accountId: 1, status: 1 });
 WithdrawalRequestSchema.index({ memberId: 1, createdAt: -1 });
+attachEsSyncHooks(WithdrawalRequestSchema, 'withdrawal_requests');
 
 const WithdrawalRequest: Model<IWithdrawalRequest> =
   mongoose.models.WithdrawalRequest ||

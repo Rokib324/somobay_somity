@@ -19,6 +19,7 @@ import {
 import { resolveLoanSchedule } from '@/lib/loan-calculator';
 import { resolveSavingsSchedule } from '@/lib/savings-calculator';
 import { sendTransactionSms } from '@/lib/sms';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 import {
   postBalancedVoucher,
   resolveCashOrBankHead,
@@ -100,20 +101,43 @@ export async function GET(req: NextRequest) {
 
     const query: Record<string, unknown> = {};
     if (branch) query.branch = branch;
-    if (search) {
-      query.$or = [
-        { receiptNo: { $regex: search, $options: 'i' } },
-        { memberName: { $regex: search, $options: 'i' } },
-        { memberAccountNo: { $regex: search, $options: 'i' } },
-      ];
-    }
 
-    const total = await AdvanceCollection.countDocuments(query);
-    const advances = await AdvanceCollection.find(query)
-      .sort({ collectionDate: -1, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean();
+    let total = 0;
+    let advances;
+
+    if (search) {
+      let pageIds: string[] = [];
+      try {
+        const esRes = await searchIndexIds('advance_collections', {
+          queryText: search,
+          exactTerms: {
+            branch: branch || undefined,
+          },
+          size: 500,
+        });
+        const matchedObjectIds = esRes.ids
+          .filter((id) => mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id));
+        query._id = { $in: matchedObjectIds };
+        total = esRes.total;
+        pageIds = esRes.ids.slice((page - 1) * limit, page * limit);
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
+
+      const rawAdvances =
+        pageIds.length > 0
+          ? await AdvanceCollection.find({ _id: { $in: pageIds } }).lean()
+          : await AdvanceCollection.find({ _id: { $in: [] } }).lean();
+      advances = orderDocsByEsIds(rawAdvances, pageIds);
+    } else {
+      total = await AdvanceCollection.countDocuments(query);
+      advances = await AdvanceCollection.find(query)
+        .sort({ collectionDate: -1, createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean();
+    }
 
     const totalAgg = await AdvanceCollection.aggregate([
       { $match: query },

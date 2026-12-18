@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface IVoucherEntry {
   accountCode: string;
@@ -91,6 +92,7 @@ const VoucherSchema = new Schema<IVoucher>(
 
 VoucherSchema.index({ date: -1, branch: 1, status: 1 });
 VoucherSchema.index({ 'entries.accountCode': 1, date: -1 });
+attachEsSyncHooks(VoucherSchema, 'vouchers');
 
 delete (mongoose.models as Record<string, unknown>).Voucher;
 const Voucher: Model<IVoucher> =

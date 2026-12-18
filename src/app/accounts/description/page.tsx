@@ -22,13 +22,16 @@ export default function AccountDescriptionPage() {
   const [selectedGroup, setSelectedGroup] = useState('All Account Groups');
   const [search, setSearch] = useState('');
 
-  const fetchAccounts = async (group = selectedGroup) => {
+  const fetchAccounts = async (group = selectedGroup, q = search) => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (group && group !== 'All Account Groups') {
         const cleanGroup = group.split(' ')[0];
         params.set('group', cleanGroup);
+      }
+      if (q.trim()) {
+        params.set('search', q.trim());
       }
       const res = await fetch(`/api/accounts/chart-of-accounts?${params}`);
       const data = await res.json();
@@ -41,19 +44,17 @@ export default function AccountDescriptionPage() {
   };
 
   useEffect(() => {
-    fetchAccounts();
-  }, []);
+    const timer = setTimeout(() => {
+      fetchAccounts(selectedGroup, search);
+    }, 220);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGroup, search]);
 
   const handleFilter = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchAccounts(selectedGroup);
+    fetchAccounts(selectedGroup, search);
   };
-
-  const filteredAccounts = accounts.filter((head) => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return head.name.toLowerCase().includes(q) || head.code.toLowerCase().includes(q);
-  });
 
   return (
     <AppLayout>
@@ -103,10 +104,10 @@ export default function AccountDescriptionPage() {
         <div className="divide-y divide-slate-100">
           {loading ? (
             <div className="py-12 text-center text-slate-400 text-sm">Loading account heads...</div>
-          ) : filteredAccounts.length === 0 ? (
+          ) : accounts.length === 0 ? (
             <div className="py-12 text-center text-slate-400 text-sm">No account heads found.</div>
           ) : (
-            filteredAccounts.map((head) => (
+            accounts.map((head) => (
               <div key={head._id} className="py-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">

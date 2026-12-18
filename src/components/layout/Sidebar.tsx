@@ -169,6 +169,7 @@ const ALL_NAV_GROUPS: { title: string; items: NavItem[] }[] = [
           { label: 'Manage Users', href: '/settings/users' },
           { label: 'Menu Privilege List', href: '/settings/privileges' },
           { label: 'Add Menu Item', href: '/settings/menus/add' },
+          { label: 'Elasticsearch Admin', href: '/settings/search' },
         ],
       },
       { label: 'Financial Reports', href: '/reports', icon: 'fa-solid fa-file-invoice' },

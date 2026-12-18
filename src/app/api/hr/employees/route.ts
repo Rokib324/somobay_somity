@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { esErrorResponse, searchIndexIds } from '@/lib/search-queries';
 import connectDB from '@/lib/db';
 import Employee from '@/models/Employee';
 import { createWithSequentialCode } from '@/lib/sequence';
@@ -14,15 +15,23 @@ export async function GET(req: NextRequest) {
     const limit = parseInt(searchParams.get('limit') || '20');
 
     const query: Record<string, unknown> = {};
-    if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { empId: { $regex: search, $options: 'i' } },
-        { designation: { $regex: search, $options: 'i' } },
-      ];
-    }
     if (branch) query.branch = branch;
     if (status) query.status = status;
+    if (search.trim()) {
+      try {
+        const esRes = await searchIndexIds('employees', {
+          queryText: search.trim(),
+          exactTerms: {
+            branch: branch || undefined,
+            status: status || undefined,
+          },
+          size: 500,
+        });
+        query._id = { $in: esRes.ids };
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
+    }
 
     const total = await Employee.countDocuments(query);
     const employees = await Employee.find(query)

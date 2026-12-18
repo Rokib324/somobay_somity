@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 import connectDB from '@/lib/db';
 import Collection from '@/models/Collection';
 import DepositAccount from '@/models/DepositAccount';
@@ -19,17 +20,28 @@ export async function GET(req: NextRequest) {
     const type = searchParams.get('type') || '';
     const search = searchParams.get('search') || '';
 
-    const query: Record<string, unknown> = {};
-    if (type) query.type = type;
-    if (search) {
-      query.$or = [
-        { memberName: { $regex: search, $options: 'i' } },
-        { accountNo: { $regex: search, $options: 'i' } },
-        { reference: { $regex: search, $options: 'i' } },
-      ];
+    let collections;
+    if (search.trim()) {
+      try {
+        const esRes = await searchIndexIds('collections', {
+          queryText: search.trim(),
+          exactTerms: {
+            type: type || undefined,
+          },
+          size: 100,
+        });
+        const raw = esRes.ids.length
+          ? await Collection.find({ _id: { $in: esRes.ids } }).lean()
+          : [];
+        collections = orderDocsByEsIds(raw, esRes.ids);
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
+    } else {
+      const query: Record<string, unknown> = {};
+      if (type) query.type = type;
+      collections = await Collection.find(query).sort({ date: -1 }).limit(100).lean();
     }
-
-    const collections = await Collection.find(query).sort({ date: -1 }).limit(100).lean();
 
     // Compute totals
     const depositTotal = await Collection.aggregate([

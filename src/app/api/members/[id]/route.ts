@@ -440,6 +440,21 @@ export async function PUT(req: NextRequest, { params }: Params) {
           }
         ),
       ]);
+
+      // Sync bulk-updated deposits and loans into Elasticsearch
+      try {
+        const [{ syncDocumentToEs }, depIds, loanIds] = await Promise.all([
+          import('@/lib/search-sync'),
+          DepositAccount.find({ memberId: id }, { _id: 1 }).lean(),
+          LoanAccount.find({ $or: [{ memberId: id }, { guarantorMemberId: id }] }, { _id: 1 }).lean(),
+        ]);
+        await Promise.all([
+          ...depIds.map((d) => syncDocumentToEs('deposit_accounts', String(d._id))),
+          ...loanIds.map((l) => syncDocumentToEs('loan_accounts', String(l._id))),
+        ]);
+      } catch (esErr) {
+        console.warn('[Member PUT ES sync]:', esErr instanceof Error ? esErr.message : esErr);
+      }
     }
 
     return NextResponse.json(existing);

@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export type ApprovalType =
   | 'member'
@@ -189,6 +190,7 @@ const ApprovalSchema = new Schema<IApproval>(
 ApprovalSchema.index({ currentStage: 1, status: 1 });
 ApprovalSchema.index({ type: 1, status: 1 });
 ApprovalSchema.index({ createdAt: -1 });
+attachEsSyncHooks(ApprovalSchema, 'approvals');
 
 // Ensure clean hot-reloading in Next.js
 if (mongoose.models && mongoose.models.Approval) {

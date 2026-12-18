@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import { attachEsSyncHooks } from '@/lib/es-hooks';
 
 export interface ITransaction {
   date: Date;
@@ -158,6 +159,7 @@ const DepositAccountSchema = new Schema<IDepositAccount>(
 );
 
 DepositAccountSchema.index({ memberId: 1, type: 1, status: 1 });
+attachEsSyncHooks(DepositAccountSchema, 'deposit_accounts');
 
 const DepositAccount: Model<IDepositAccount> =
   mongoose.models.DepositAccount ||

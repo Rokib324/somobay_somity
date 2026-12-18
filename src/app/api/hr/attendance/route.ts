@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { esErrorResponse, searchIndexIds } from '@/lib/search-queries';
 import connectDB from '@/lib/db';
 import Attendance from '@/models/Attendance';
 import Employee from '@/models/Employee';
@@ -27,11 +28,21 @@ export async function GET(req: NextRequest) {
       };
       if (empId) query.empId = empId;
       if (branch) query.branch = branch;
-      if (search) {
-        query.$or = [
-          { empCode: { $regex: search, $options: 'i' } },
-          { empName: { $regex: search, $options: 'i' } },
-        ];
+      if (search.trim()) {
+        try {
+          const esRes = await searchIndexIds('employees', {
+            queryText: search.trim(),
+            exactTerms: { branch: branch || undefined },
+            size: 500,
+          });
+          query.empId = empId
+            ? esRes.ids.includes(empId)
+              ? empId
+              : { $in: [] }
+            : { $in: esRes.ids };
+        } catch (esErr) {
+          return esErrorResponse(esErr);
+        }
       }
 
       const records = await Attendance.find(query).sort({ date: 1 }).lean();
@@ -90,11 +101,21 @@ export async function GET(req: NextRequest) {
     const query: Record<string, unknown> = { date: { $gte: d, $lt: next } };
     if (branch) query.branch = branch;
     if (empId) query.empId = empId;
-    if (search) {
-      query.$or = [
-        { empCode: { $regex: search, $options: 'i' } },
-        { empName: { $regex: search, $options: 'i' } },
-      ];
+    if (search.trim()) {
+      try {
+        const esRes = await searchIndexIds('employees', {
+          queryText: search.trim(),
+          exactTerms: { branch: branch || undefined },
+          size: 500,
+        });
+        query.empId = empId
+          ? esRes.ids.includes(empId)
+            ? empId
+            : { $in: [] }
+          : { $in: esRes.ids };
+      } catch (esErr) {
+        return esErrorResponse(esErr);
+      }
     }
 
     const attendance = await Attendance.find(query).sort({ empCode: 1 }).lean();

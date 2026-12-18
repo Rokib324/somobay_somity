@@ -4,6 +4,7 @@ import AccountHead from '@/models/AccountHead';
 import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { ensureDefaultChartOfAccounts } from '@/lib/accounting';
+import { esErrorResponse, orderDocsByEsIds, searchIndexIds } from '@/lib/search-queries';
 
 export async function GET(req: NextRequest) {
   try {
@@ -15,14 +16,33 @@ export async function GET(req: NextRequest) {
     await ensureDefaultChartOfAccounts();
     const { searchParams } = new URL(req.url);
     const rawGroup = (searchParams.get('group') || '').trim();
+    const search = (searchParams.get('search') || '').trim();
     const VALID_GROUPS = ['Asset', 'Liability', 'Equity', 'Income', 'Expense'] as const;
-    const query = VALID_GROUPS.includes(rawGroup as (typeof VALID_GROUPS)[number])
-      ? { group: rawGroup as (typeof VALID_GROUPS)[number] }
-      : {};
+    const validGroup = VALID_GROUPS.includes(rawGroup as (typeof VALID_GROUPS)[number])
+      ? (rawGroup as (typeof VALID_GROUPS)[number])
+      : undefined;
+
+    if (search) {
+      const esRes = await searchIndexIds('account_heads', {
+        queryText: search,
+        exactTerms: { group: validGroup },
+        size: 250,
+      });
+      const rawAccounts = esRes.ids.length
+        ? await AccountHead.find({ _id: { $in: esRes.ids } }).lean()
+        : [];
+      const accounts = orderDocsByEsIds(rawAccounts, esRes.ids);
+      return NextResponse.json({
+        accounts,
+        searchMeta: { engine: 'elasticsearch', total: esRes.total, tookMs: esRes.tookMs },
+      });
+    }
+
+    const query = validGroup ? { group: validGroup } : {};
     const accounts = await AccountHead.find(query).sort({ code: 1 }).lean();
     return NextResponse.json({ accounts });
-  } catch {
-    return NextResponse.json({ error: 'Failed to load Chart of Accounts' }, { status: 500 });
+  } catch (err) {
+    return esErrorResponse(err);
   }
 }
 
