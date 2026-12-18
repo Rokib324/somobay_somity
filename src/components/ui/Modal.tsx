@@ -9,9 +9,10 @@ export interface ModalProps {
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  maxWidthClass?: string;
 }
 
-export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, footer }) => {
+export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, footer, maxWidthClass = 'max-w-xl' }) => {
   // Keep latest onClose in a ref so the effect below does not re-run (and
   // re-lock the body / re-bind listeners) every time the parent re-renders
   // with a new inline `onClose` function.
@@ -54,7 +55,7 @@ export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, 
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
+        className={`modal-panel bg-white rounded-2xl shadow-2xl w-full ${maxWidthClass} max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden border border-slate-200`}
       >
         {/* Modal Header */}
         <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/50">

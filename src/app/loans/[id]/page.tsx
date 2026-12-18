@@ -5,6 +5,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { LoanApplicationFormModal } from '@/components/loans/LoanApplicationFormModal';
 import { MemberGuarantorSearch, type GuarantorCandidate } from '@/components/members/MemberGuarantorSearch';
 import { extractMemberInfo, resolveLoanSchedule } from '@/lib/loan-calculator';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,6 +24,7 @@ export default function LoanDetailsPage({ params }: { params: Promise<{ id: stri
 
   // Change / Assign Guarantor Modal
   const [showGuarantorModal, setShowGuarantorModal] = useState(false);
+  const [showPdfModal, setShowPdfModal] = useState(false);
   const [nextGuarantor, setNextGuarantor] = useState<GuarantorCandidate | null>(null);
   const [nextRelation, setNextRelation] = useState('');
   const [changeReason, setChangeReason] = useState('');
@@ -376,6 +378,14 @@ export default function LoanDetailsPage({ params }: { params: Promise<{ id: stri
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={() => setShowPdfModal(true)}
+              className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-sm flex items-center gap-1.5"
+            >
+              <i className="fa-solid fa-file-pdf"></i>
+              Loan Form (PDF)
+            </button>
+            <button
+              type="button"
               onClick={handlePrintDisbursementReport}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-lg shadow-sm flex items-center gap-1.5"
             >
@@ -717,6 +727,12 @@ export default function LoanDetailsPage({ params }: { params: Promise<{ id: stri
           </div>
         </div>
       </Modal>
+
+      <LoanApplicationFormModal
+        isOpen={showPdfModal}
+        onClose={() => setShowPdfModal(false)}
+        loanId={loan._id || loan.id}
+      />
     </AppLayout>
   );
 }

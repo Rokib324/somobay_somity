@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { DataTable } from '@/components/ui/DataTable';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
+import { LoanApplicationFormModal } from '@/components/loans/LoanApplicationFormModal';
 import { MemberGuarantorSearch, type GuarantorCandidate } from '@/components/members/MemberGuarantorSearch';
 import { extractMemberInfo } from '@/lib/loan-calculator';
 import type { PopulatedMemberRef } from '@/types';
@@ -49,6 +50,8 @@ export default function LoansOverviewPage() {
   const [totalOutstanding, setTotalOutstanding] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [pdfLoanId, setPdfLoanId] = useState<string | undefined>(undefined);
+  const [showPdfModal, setShowPdfModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState('');
   const [members, setMembers] = useState<Array<{ _id: string; name: string; accountNo: string; branch?: string }>>([]);
@@ -211,6 +214,16 @@ export default function LoansOverviewPage() {
             >
               Disburse Loan
             </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setPdfLoanId(undefined);
+                setShowPdfModal(true);
+              }}
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+            >
+              <i className="fa-solid fa-file-pdf"></i>Loan Form (PDF)
+            </button>
           </div>
         }
       />
@@ -306,6 +319,17 @@ export default function LoansOverviewPage() {
         data={loans}
         actions={(loan: LoanAccount) => (
           <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPdfLoanId(loan._id);
+                setShowPdfModal(true);
+              }}
+              title="Download 2-Page Loan Application PDF"
+              className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-lg transition-colors"
+            >
+              PDF
+            </button>
             <Link
               href={`/loans/${loan._id}`}
               className="px-3 py-1 bg-slate-100 hover:bg-blue-50 text-blue-600 font-bold text-xs rounded-lg transition-colors"
@@ -432,6 +456,12 @@ export default function LoansOverviewPage() {
           </div>
         </div>
       </Modal>
+
+      <LoanApplicationFormModal
+        isOpen={showPdfModal}
+        onClose={() => setShowPdfModal(false)}
+        loanId={pdfLoanId}
+      />
     </AppLayout>
   );
 }

@@ -4,7 +4,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { MemberGuarantorSearch, type GuarantorCandidate } from '@/components/members/MemberGuarantorSearch';
+import { LoanApplicationFormModal } from '@/components/loans/LoanApplicationFormModal';
 import { buildLoanSchedule } from '@/lib/loan-calculator';
+import { numberToEnglishWords, type LoanApplicationFormData } from '@/lib/loan-form-template';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 
@@ -44,6 +46,7 @@ export default function ApplyLoanPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [showPdfModal, setShowPdfModal] = useState(false);
 
   const [selectedGuarantor, setSelectedGuarantor] = useState<GuarantorCandidate | null>(null);
   const [guarantorRelation, setGuarantorRelation] = useState('');
@@ -127,6 +130,40 @@ export default function ApplyLoanPage() {
       startDate: new Date(),
     });
   }, [form.principalAmount, form.interestRate, form.interestType, form.installments, form.installmentType]);
+
+  const pdfInitialOverrides = useMemo<Partial<LoanApplicationFormData>>(() => {
+    const principal = simulation.principalAmount || 0;
+    const instCount = simulation.installments || 0;
+    return {
+      requestedAmount: principal > 0 ? principal.toLocaleString() : '',
+      requestedAmountWords: principal > 0 ? numberToEnglishWords(principal) : '',
+      loanPurpose: form.purpose || form.productName || '',
+      preferredInstallments:
+        instCount === 36 ? '36' : instCount === 48 ? '48' : instCount === 60 ? '60' : instCount > 0 ? 'custom' : '',
+      customInstallmentsNote:
+        instCount > 0 && ![36, 48, 60].includes(instCount)
+          ? `${instCount} টি (${simulation.installmentType})`
+          : '',
+      guarantorRows: selectedGuarantor
+        ? [
+            {
+              sl: '১',
+              name: selectedGuarantor.name,
+              memberNo: selectedGuarantor.accountNo,
+              presentAddress: selectedGuarantor.presentAddress || selectedGuarantor.branch || '',
+              mobile: selectedGuarantor.mobile,
+              currentShare: (selectedGuarantor.totalDeposit || 0).toLocaleString(),
+              outstandingLoan: '',
+            },
+            { sl: '২', name: '', memberNo: '', presentAddress: '', mobile: '', currentShare: '', outstandingLoan: '' },
+            { sl: '৩', name: '', memberNo: '', presentAddress: '', mobile: '', currentShare: '', outstandingLoan: '' },
+            { sl: '৪', name: '', memberNo: '', presentAddress: '', mobile: '', currentShare: '', outstandingLoan: '' },
+            { sl: '৫', name: '', memberNo: '', presentAddress: '', mobile: '', currentShare: '', outstandingLoan: '' },
+            { sl: '৬', name: '', memberNo: '', presentAddress: '', mobile: '', currentShare: '', outstandingLoan: '' },
+          ]
+        : undefined,
+    };
+  }, [simulation, form.purpose, form.productName, selectedGuarantor]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,7 +261,15 @@ export default function ApplyLoanPage() {
           { label: 'Apply' },
         ]}
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPdfModal(true)}
+              className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+            >
+              <i className="fa-solid fa-file-pdf"></i>
+              Loan Form (PDF)
+            </button>
             <Link
               href="/loans/products"
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
@@ -531,6 +576,12 @@ export default function ApplyLoanPage() {
           </div>
         </div>
       </div>
+      <LoanApplicationFormModal
+        isOpen={showPdfModal}
+        onClose={() => setShowPdfModal(false)}
+        memberId={form.memberId || undefined}
+        initialOverrides={pdfInitialOverrides}
+      />
     </AppLayout>
   );
 }
