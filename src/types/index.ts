@@ -14,6 +14,7 @@ export interface Nominee {
 }
 
 export interface Guarantor {
+  memberId?: string;
   accountNo?: string;
   name: string;
   relation?: string;
@@ -26,6 +27,22 @@ export interface Guarantor {
   status?: string;
 }
 
+export interface MemberAuditChange {
+  field: string;
+  label: string;
+  oldValue?: string;
+  newValue?: string;
+}
+
+export interface MemberAuditEntry {
+  editedAt: string;
+  editedBy: string;
+  editedByRole?: string;
+  editedById?: string;
+  summary: string;
+  changes: MemberAuditChange[];
+}
+
 export interface Member {
   id: string;
   _id?: string;
@@ -34,10 +51,15 @@ export interface Member {
   fatherName: string;
   motherName: string;
   spouseName?: string;
+  gender?: 'Male' | 'Female' | 'Other' | string;
+  maritalStatus?: 'Single' | 'Married' | 'Widowed' | 'Divorced' | string;
   dateOfBirth?: string;
   mobile: string;
   phone?: string;
+  email?: string;
+  occupation?: string;
   nid: string;
+  birthId?: string;
   category: string;
   branch: string;
   joinDate: string;
@@ -48,8 +70,11 @@ export interface Member {
   photoUrl?: string;
   signature?: string;
   address?: string;
+  presentAddress?: string;
+  permanentAddress?: string;
   nominee?: Nominee;
   guarantor?: Guarantor;
+  auditHistory?: MemberAuditEntry[];
 }
 
 export interface DepositAccount {
@@ -70,15 +95,44 @@ export interface DepositAccount {
   priority?: 'High' | 'Medium' | 'Low' | 'Normal';
 }
 
+export interface GuarantorHistoryEntry {
+  guarantorMemberId?: string;
+  guarantorAccountNo?: string;
+  guarantorName: string;
+  guarantorRelation?: string;
+  status: 'active' | 'changed' | 'terminated';
+  assignedAt: string;
+  endedAt?: string;
+  changedBy?: string;
+  reason?: string;
+}
+
+export interface PopulatedMemberRef {
+  _id: string;
+  accountNo: string;
+  name: string;
+  mobile?: string;
+  nid?: string;
+  address?: string;
+  occupation?: string;
+  photo?: string;
+  signature?: string;
+  branch?: string;
+  status?: string;
+  totalDeposit?: number;
+}
+
 export interface LoanAccount {
   id: string;
   _id?: string;
   loanNo: string;
   memberName: string;
-  memberId: string;
+  memberId: string | PopulatedMemberRef;
+  productId?: string;
   productName: string;
   principalAmount: number;
   interestRate?: number;
+  interestType?: 'flat' | 'declining';
   interestAmount: number;
   totalAmount: number;
   paidAmount: number;
@@ -88,10 +142,12 @@ export interface LoanAccount {
   installmentType: 'Daily' | 'Weekly' | 'Monthly';
   disbursementDate: string;
   applicationDate?: string;
-  status: 'active' | 'pending_approval' | 'disbursed' | 'closed' | 'overdue' | string;
+  approvedBy?: string;
+  disbursedBy?: string;
+  status: 'active' | 'pending_approval' | 'approved' | 'disbursed' | 'closed' | 'rejected' | 'overdue' | string;
   branch?: string;
   purpose?: string;
-  guarantorMemberId?: string;
+  guarantorMemberId?: string | PopulatedMemberRef;
   guarantorAccountNo?: string;
   guarantorName?: string;
   guarantorNid?: string;
@@ -99,6 +155,8 @@ export interface LoanAccount {
   guarantorRelation?: string;
   guarantorPhoto?: string;
   guarantorSignature?: string;
+  guarantorStatus?: 'active' | 'terminated';
+  guarantorHistory?: GuarantorHistoryEntry[];
   schedule?: LoanInstallment[];
 }
 

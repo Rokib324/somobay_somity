@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
 export interface IInstallment {
+  installmentNo?: number;
   dueDate: Date;
   principal: number;
   interest: number;
@@ -8,6 +9,19 @@ export interface IInstallment {
   paidAmount: number;
   paidDate?: Date;
   status: 'pending' | 'paid' | 'overdue' | 'partial';
+}
+
+export interface IGuarantorHistory {
+  guarantorMemberId?: mongoose.Types.ObjectId;
+  guarantorAccountNo?: string;
+  guarantorName: string;
+  guarantorRelation?: string;
+  status: 'active' | 'changed' | 'terminated';
+  assignedAt: Date;
+  endedAt?: Date;
+  changedBy?: string;
+  changedById?: string;
+  reason?: string;
 }
 
 export interface ILoanAccount extends Document {
@@ -18,6 +32,7 @@ export interface ILoanAccount extends Document {
   productName: string;
   principalAmount: number;
   interestRate: number;
+  interestType?: 'flat' | 'declining';
   interestAmount: number;
   totalAmount: number;
   paidAmount: number;
@@ -41,12 +56,15 @@ export interface ILoanAccount extends Document {
   guarantorRelation?: string;
   guarantorPhoto?: string;
   guarantorSignature?: string;
+  guarantorStatus?: 'active' | 'terminated';
+  guarantorHistory?: IGuarantorHistory[];
   schedule: IInstallment[];
   createdAt: Date;
   updatedAt: Date;
 }
 
 const InstallmentSchema = new Schema<IInstallment>({
+  installmentNo: Number,
   dueDate: { type: Date, required: true },
   principal: { type: Number, required: true },
   interest: { type: Number, required: true },
@@ -60,6 +78,22 @@ const InstallmentSchema = new Schema<IInstallment>({
   },
 });
 
+const GuarantorHistorySchema = new Schema<IGuarantorHistory>(
+  {
+    guarantorMemberId: { type: Schema.Types.ObjectId, ref: 'Member' },
+    guarantorAccountNo: String,
+    guarantorName: { type: String, required: true },
+    guarantorRelation: String,
+    status: { type: String, enum: ['active', 'changed', 'terminated'], required: true },
+    assignedAt: { type: Date, default: Date.now },
+    endedAt: Date,
+    changedBy: String,
+    changedById: String,
+    reason: String,
+  },
+  { _id: false }
+);
+
 const LoanAccountSchema = new Schema<ILoanAccount>(
   {
     loanNo: { type: String, required: true, unique: true },
@@ -69,6 +103,7 @@ const LoanAccountSchema = new Schema<ILoanAccount>(
     productName: { type: String, required: true },
     principalAmount: { type: Number, required: true },
     interestRate: { type: Number, required: true },
+    interestType: { type: String, enum: ['flat', 'declining'], default: 'flat' },
     interestAmount: { type: Number, required: true },
     totalAmount: { type: Number, required: true },
     paidAmount: { type: Number, default: 0 },
@@ -92,7 +127,7 @@ const LoanAccountSchema = new Schema<ILoanAccount>(
     disbursedBy: String,
     branch: { type: String, required: true },
     purpose: String,
-    guarantorMemberId: { type: Schema.Types.ObjectId, ref: 'Member' },
+    guarantorMemberId: { type: Schema.Types.ObjectId, ref: 'Member', index: true },
     guarantorAccountNo: String,
     guarantorName: String,
     guarantorNid: String,
@@ -100,6 +135,8 @@ const LoanAccountSchema = new Schema<ILoanAccount>(
     guarantorRelation: String,
     guarantorPhoto: String,
     guarantorSignature: String,
+    guarantorStatus: { type: String, enum: ['active', 'terminated'], default: 'active' },
+    guarantorHistory: { type: [GuarantorHistorySchema], default: [] },
     schedule: [InstallmentSchema],
   },
   { timestamps: true }

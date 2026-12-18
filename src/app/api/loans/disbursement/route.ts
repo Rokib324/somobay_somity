@@ -1,17 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import LoanAccount, { ILoanAccount } from '@/models/LoanAccount';
 import Member from '@/models/Member';
+import AuditLog from '@/models/AuditLog';
+import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
+import { buildLoanSchedule } from '@/lib/loan-calculator';
 
-// GET pending approval + approved (ready for disburse)
+// GET loans ready for disbursement or already disbursed
 export async function GET(req: NextRequest) {
   try {
     await connectDB();
     const { searchParams } = new URL(req.url);
-    const status = (searchParams.get('status') || 'approved') as ILoanAccount['status'];
+    const statusParam = searchParams.get('status') || 'approved';
 
-    const loans = await LoanAccount.find({ status })
-      .sort({ applicationDate: -1 })
+    const query: Record<string, unknown> =
+      statusParam === 'disbursed_history'
+        ? { status: { $in: ['active', 'disbursed', 'closed', 'overdue'] } }
+        : statusParam === 'all'
+        ? {}
+        : { status: statusParam as ILoanAccount['status'] };
+
+    const loans = await LoanAccount.find(query)
+      .populate('memberId', 'accountNo name mobile nid branch photo')
+      .populate('guarantorMemberId', 'accountNo name mobile nid branch')
+      .sort({ disbursementDate: -1, applicationDate: -1 })
       .lean();
 
     return NextResponse.json({ loans });
@@ -20,30 +33,89 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// POST — disburse a loan
+// POST — disburse an approved loan
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
+    if (!hasMinRole(sessionUser.role, 'Vice Chairman')) {
+      return NextResponse.json(
+        { error: 'Forbidden — only Vice Chairman or Chairman can disburse loans.' },
+        { status: 403 }
+      );
+    }
+
     await connectDB();
-    const { loanId, disbursedBy } = await req.json();
+    const { loanId } = await req.json();
+    if (!loanId || !mongoose.Types.ObjectId.isValid(String(loanId))) {
+      return NextResponse.json({ error: 'Valid loanId is required.' }, { status: 400 });
+    }
 
     const loan = await LoanAccount.findById(loanId);
     if (!loan) return NextResponse.json({ error: 'Loan not found' }, { status: 404 });
-    if (!['approved', 'pending_approval'].includes(loan.status)) {
-      return NextResponse.json({ error: 'Loan cannot be disbursed at current status' }, { status: 400 });
+    if (loan.status !== 'approved') {
+      return NextResponse.json(
+        { error: `Only approved loans can be disbursed. Current status is "${loan.status}".` },
+        { status: 400 }
+      );
     }
 
+    const now = new Date();
     loan.status = 'active';
-    loan.disbursementDate = new Date();
-    loan.disbursedBy = disbursedBy || 'Admin';
+    loan.disbursementDate = now;
+    loan.disbursedBy = sessionUser.name;
+
+    // Anchor unpaid repayment schedule to actual disbursement date
+    if ((loan.paidAmount || 0) === 0 && loan.principalAmount > 0 && loan.installments > 0) {
+      const rebuilt = buildLoanSchedule({
+        principalAmount: loan.principalAmount,
+        interestRate: loan.interestRate,
+        interestType: loan.interestType === 'declining' ? 'declining' : 'flat',
+        installments: loan.installments,
+        installmentType: loan.installmentType,
+        startDate: now,
+      });
+      loan.interestAmount = rebuilt.totalInterest;
+      loan.totalAmount = rebuilt.totalPayable;
+      loan.dueAmount = rebuilt.totalPayable;
+      loan.installmentAmount = rebuilt.installmentAmount;
+      loan.schedule = rebuilt.schedule.map((row) => ({
+        installmentNo: row.installmentNo,
+        dueDate: row.dueDate,
+        principal: row.principal,
+        interest: row.interest,
+        total: row.total,
+        paidAmount: 0,
+        status: 'pending',
+      }));
+    }
 
     await loan.save();
 
-    // Update member totalLoan
     await Member.findByIdAndUpdate(loan.memberId, {
       $inc: { totalLoan: loan.principalAmount },
     });
 
-    return NextResponse.json({ success: true, loan });
+    await AuditLog.create({
+      userId: sessionUser.id,
+      userEmail: sessionUser.email,
+      userRole: sessionUser.role,
+      action: 'LOAN_DISBURSED',
+      resource: 'LoanAccount',
+      resourceId: String(loan._id),
+      outcome: 'success',
+      details: `Disbursed ${loan.loanNo} (৳${loan.principalAmount}) to ${loan.memberName} by ${sessionUser.name}`,
+      branch: loan.branch,
+    });
+
+    const populated = await LoanAccount.findById(loan._id)
+      .populate('memberId', 'accountNo name mobile nid branch photo')
+      .populate('guarantorMemberId', 'accountNo name mobile nid branch')
+      .lean();
+
+    return NextResponse.json({ success: true, loan: populated || loan });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Failed to disburse loan';
     return NextResponse.json({ error: msg }, { status: 400 });

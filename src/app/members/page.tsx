@@ -10,6 +10,7 @@ import { MemberIdCardModal } from '@/components/members/MemberIdCardModal';
 import { BlankRegistrationFormModal } from '@/components/members/BlankRegistrationFormModal';
 import { ImageUploadBox } from '@/components/common/ImageUploadBox';
 import { RelationSelect } from '@/components/common/RelationSelect';
+import { isValidEmail, isValidMobile, isValidNidOrBirthId, normalizeIdentityId, normalizeMobile } from '@/lib/validators';
 import Link from 'next/link';
 
 interface Member {
@@ -50,11 +51,14 @@ export default function MembersListPage() {
 
   const [form, setForm] = useState({
     name: '', mobile: '', fatherName: '', motherName: '',
-    nid: '', address: '', category: 'Cooperative Member', branch: '',
+    nid: '', birthId: '', gender: '', maritalStatus: '', email: '', occupation: '',
+    address: '', presentAddress: '', permanentAddress: '', sameAsPresent: false,
+    category: 'Cooperative Member', branch: '',
     dateOfBirth: '', status: 'pending',
     nomineeName: '', nomineeRelation: '', nomineeNid: '', nomineePhone: '', nomineePercentage: 100,
     photo: '', signature: '',
   });
+  const [formError, setFormError] = useState<string>('');
 
   const fetchMembers = useCallback(async (q = '', page = 1) => {
     setLoading(true);
@@ -239,23 +243,49 @@ export default function MembersListPage() {
   ), [deletingId, handleDelete, handleQuickPrint]);
 
   const handleSave = async () => {
-    if (!form.name || !form.mobile || !form.nid || !form.fatherName || !form.motherName) {
-      alert('Please fill all required fields (*)');
+    setFormError('');
+    if (!form.name.trim() || !form.mobile.trim() || (!form.nid.trim() && !form.birthId.trim()) || !form.fatherName.trim() || !form.motherName.trim()) {
+      setFormError('Please fill all required fields (*), including Name, Mobile, Parents Names, and NID or Birth ID.');
+      return;
+    }
+    if (!isValidMobile(form.mobile)) {
+      setFormError('Please enter a valid 11-digit Bangladesh mobile number (013–019xxxxxxxx).');
+      return;
+    }
+    if (form.nid.trim() && !isValidNidOrBirthId(form.nid)) {
+      setFormError('National ID (NID) must be 10, 13, or 17 digits.');
+      return;
+    }
+    if (form.birthId.trim() && !isValidNidOrBirthId(form.birthId)) {
+      setFormError('Birth Registration ID must be 10, 13, or 17 digits.');
+      return;
+    }
+    if (form.email.trim() && !isValidEmail(form.email)) {
+      setFormError('Please enter a valid email address.');
       return;
     }
     if (form.nomineeName && !form.nomineeRelation) {
-      alert('Please select the nominee\'s relation to the member');
+      setFormError("Please select the nominee's relation to the member.");
       return;
     }
     setSaving(true);
     try {
+      const normalizedPresent = form.presentAddress.trim() || form.address.trim();
+      const normalizedPermanent = form.sameAsPresent ? normalizedPresent : form.permanentAddress.trim();
       const payload: Record<string, unknown> = {
-        name: form.name,
-        mobile: form.mobile,
-        fatherName: form.fatherName,
-        motherName: form.motherName,
-        nid: form.nid,
-        address: form.address,
+        name: form.name.trim(),
+        mobile: normalizeMobile(form.mobile),
+        fatherName: form.fatherName.trim(),
+        motherName: form.motherName.trim(),
+        nid: form.nid.trim() ? normalizeIdentityId(form.nid) : normalizeIdentityId(form.birthId),
+        birthId: form.birthId.trim() ? normalizeIdentityId(form.birthId) : undefined,
+        gender: form.gender || undefined,
+        maritalStatus: form.maritalStatus || undefined,
+        email: form.email.trim() || undefined,
+        occupation: form.occupation.trim() || undefined,
+        address: normalizedPresent || form.address.trim(),
+        presentAddress: normalizedPresent || undefined,
+        permanentAddress: normalizedPermanent || undefined,
         category: form.category,
         branch: form.branch || (branches[0] || 'Main Branch'),
         dateOfBirth: form.dateOfBirth ? new Date(form.dateOfBirth) : undefined,
@@ -281,13 +311,16 @@ export default function MembersListPage() {
       });
       if (!res.ok) {
         const err = await res.json();
-        alert(err.error || 'Failed to save member');
+        setFormError(err.error || 'Failed to save member');
         return;
       }
       setIsModalOpen(false);
+      setFormError('');
       setForm({
         name: '', mobile: '', fatherName: '', motherName: '',
-        nid: '', address: '', category: 'Cooperative Member', branch: branches[0] || '',
+        nid: '', birthId: '', gender: '', maritalStatus: '', email: '', occupation: '',
+        address: '', presentAddress: '', permanentAddress: '', sameAsPresent: false,
+        category: 'Cooperative Member', branch: branches[0] || '',
         dateOfBirth: '', status: 'pending',
         nomineeName: '', nomineeRelation: '', nomineeNid: '', nomineePhone: '', nomineePercentage: 100,
         photo: '', signature: '',
@@ -379,6 +412,12 @@ export default function MembersListPage() {
         }
       >
         <div className="space-y-4 text-xs max-h-[70vh] overflow-y-auto pr-2">
+          {formError && (
+            <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 rounded-lg text-[11px] font-semibold flex items-center gap-2">
+              <i className="fa-solid fa-circle-exclamation shrink-0"></i>
+              <span>{formError}</span>
+            </div>
+          )}
           {/* Personal Info */}
           <div className="font-bold text-slate-900 border-b border-slate-100 pb-1 text-[11px] uppercase tracking-wide">
             1. Personal Information
@@ -406,11 +445,46 @@ export default function MembersListPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">National ID (NID) *</label>
-              <input type="text" placeholder="10 or 17 digit NID" className={inputClass} value={form.nid} onChange={e => setForm(f => ({ ...f, nid: e.target.value }))} />
+              <input type="text" placeholder="10, 13, or 17 digit NID" className={inputClass} value={form.nid} onChange={e => setForm(f => ({ ...f, nid: e.target.value }))} />
             </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Birth Registration ID</label>
+              <input type="text" placeholder="17 digit Birth ID (optional)" className={inputClass} value={form.birthId} onChange={e => setForm(f => ({ ...f, birthId: e.target.value }))} />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Date of Birth</label>
               <input type="date" className={inputClass} value={form.dateOfBirth} onChange={e => setForm(f => ({ ...f, dateOfBirth: e.target.value }))} />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Gender</label>
+              <select className={inputClass} value={form.gender} onChange={e => setForm(f => ({ ...f, gender: e.target.value }))}>
+                <option value="">Select</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Marital Status</label>
+              <select className={inputClass} value={form.maritalStatus} onChange={e => setForm(f => ({ ...f, maritalStatus: e.target.value }))}>
+                <option value="">Select</option>
+                <option value="Single">Single</option>
+                <option value="Married">Married</option>
+                <option value="Widowed">Widowed</option>
+                <option value="Divorced">Divorced</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Occupation</label>
+              <input type="text" placeholder="e.g. Small Business / Agriculture" className={inputClass} value={form.occupation} onChange={e => setForm(f => ({ ...f, occupation: e.target.value }))} />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Email Address</label>
+              <input type="email" placeholder="member@example.com" className={inputClass} value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -427,9 +501,50 @@ export default function MembersListPage() {
               </select>
             </div>
           </div>
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Residential Address</label>
-            <textarea rows={2} placeholder="Full village/house, post office, upazila, district" className={inputClass} value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Present Address</label>
+              <textarea
+                rows={2}
+                placeholder="House/Village, Post Office, Upazila, District"
+                className={inputClass}
+                value={form.presentAddress}
+                onChange={e => {
+                  const val = e.target.value;
+                  setForm(f => ({
+                    ...f,
+                    presentAddress: val,
+                    address: val,
+                    permanentAddress: f.sameAsPresent ? val : f.permanentAddress,
+                  }));
+                }}
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-bold text-slate-700">Permanent Address</label>
+                <label className="flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.sameAsPresent}
+                    onChange={e => setForm(f => ({
+                      ...f,
+                      sameAsPresent: e.target.checked,
+                      permanentAddress: e.target.checked ? (f.presentAddress || f.address) : f.permanentAddress,
+                    }))}
+                  />
+                  Same as present
+                </label>
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Permanent home address"
+                className={inputClass}
+                disabled={form.sameAsPresent}
+                value={form.permanentAddress}
+                onChange={e => setForm(f => ({ ...f, permanentAddress: e.target.value }))}
+              />
+            </div>
           </div>
 
           {/* Nominee Details */}

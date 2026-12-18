@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useMemo, useRef } from 'react';
-import { LoanAccount, LoanInstallment } from '@/types';
+import { LoanAccount } from '@/types';
+import { resolveLoanSchedule } from '@/lib/loan-calculator';
 
 interface MemberFinancialDisciplineSectionProps {
   loans: LoanAccount[];
@@ -49,94 +50,37 @@ export interface AmortizationSummary {
 }
 
 export function calculateAmortization(loan: LoanAccount | undefined): AmortizationSummary {
-  if (!loan) {
+  if (!loan || !loan.principalAmount || !loan.installments) {
     return {
-      loanAmount: 500000,
-      interestRate: 12,
-      tenureMonths: 60,
-      monthlyEmi: 11122,
-      totalInterest: 167333,
-      totalPayable: 667333,
+      loanAmount: 0,
+      interestRate: 0,
+      tenureMonths: 0,
+      monthlyEmi: 0,
+      totalInterest: 0,
+      totalPayable: 0,
       schedule: [],
     };
   }
 
-  const P = loan.principalAmount || 500000;
-  const n = loan.installments || 60;
-
-  // Annual interest rate (default to 12% if not set or derive from totalAmount/interestAmount)
-  let annualRate = 12;
-  if (typeof loan.interestRate === 'number' && loan.interestRate > 0) {
-    annualRate = loan.interestRate;
-  } else if (loan.interestAmount && loan.principalAmount) {
-    annualRate = Math.round(((loan.interestAmount / loan.principalAmount) * (12 / n)) * 100 * 100) / 100;
-  } else if (loan.totalAmount && loan.totalAmount > P) {
-    annualRate = Math.round((((loan.totalAmount - P) / P) * (12 / n)) * 100 * 100) / 100;
-  }
-  if (annualRate <= 0) annualRate = 12;
-
-  const r = (annualRate / 100) / 12;
-
-  // Exact EMI calculation using standard reducing balance formula
-  const exactEmi = r > 0 ? (P * (r * Math.pow(1 + r, n))) / (Math.pow(1 + r, n) - 1) : P / n;
-  const emi = Math.round(exactEmi);
-
-  let currentBalance = P;
-  let totalInterest = 0;
-  const schedule: AmortizationRow[] = [];
-  const today = new Date();
-  const baseDate = loan.disbursementDate
-    ? new Date(loan.disbursementDate)
-    : loan.applicationDate
-    ? new Date(loan.applicationDate)
-    : new Date();
-
-  const paidTotal = loan.paidAmount || 0;
-  const numPaid = Math.min(
-    n,
-    Math.floor(paidTotal / (emi || 1)) || (loan.status === 'closed' ? n : 0)
-  );
-
-  for (let m = 1; m <= n; m++) {
-    const dueDate = new Date(baseDate.getFullYear(), baseDate.getMonth() + m, 10);
-    const monthInterest = currentBalance * r;
-    const monthPrincipal = exactEmi - monthInterest;
-    currentBalance = Math.max(0, currentBalance - monthPrincipal);
-
-    totalInterest += monthInterest;
-    const isPaid = m <= numPaid || loan.status === 'closed';
-    const isOverdue = !isPaid && today.getTime() > dueDate.getTime();
-    const status: 'paid' | 'pending' | 'overdue' = isPaid
-      ? 'paid'
-      : isOverdue
-      ? 'overdue'
-      : 'pending';
-
-    schedule.push({
-      month: m,
-      principal: Math.round(monthPrincipal),
-      interest: Math.round(monthInterest),
-      balance: Math.round(currentBalance),
-      dueDate,
-      isPaid,
-      isOverdue,
-      status,
-    });
-  }
-
-  if (schedule.length > 0) {
-    schedule[schedule.length - 1].balance = 0;
-  }
-
-  const roundedTotalInterest = Math.round(totalInterest);
+  const resolved = resolveLoanSchedule(loan);
+  const schedule: AmortizationRow[] = resolved.schedule.map((row) => ({
+    month: row.installmentNo,
+    principal: row.principal,
+    interest: row.interest,
+    balance: row.balance,
+    dueDate: row.dueDate,
+    isPaid: row.status === 'paid',
+    isOverdue: row.status === 'overdue',
+    status: row.status === 'paid' ? 'paid' : row.status === 'overdue' ? 'overdue' : 'pending',
+  }));
 
   return {
-    loanAmount: P,
-    interestRate: annualRate,
-    tenureMonths: n,
-    monthlyEmi: emi,
-    totalInterest: roundedTotalInterest,
-    totalPayable: P + roundedTotalInterest,
+    loanAmount: resolved.principalAmount,
+    interestRate: resolved.interestRate,
+    tenureMonths: resolved.installments,
+    monthlyEmi: resolved.installmentAmount,
+    totalInterest: resolved.totalInterest,
+    totalPayable: resolved.totalPayable,
     schedule,
   };
 }
@@ -169,26 +113,23 @@ export function MemberFinancialDisciplineSection({
     setCurrentPage(1);
   };
 
-  // Generate or extract comprehensive repayment history records
+  // Extract genuine repayment history records strictly from actual loan schedules and payment dates
   const allRecords: EnrichedRepaymentRecord[] = useMemo(() => {
     const records: EnrichedRepaymentRecord[] = [];
     const today = new Date();
 
-    loans.forEach((loan, loanIndex) => {
-      if (loan.schedule && loan.schedule.length > 0) {
-        loan.schedule.forEach((inst, instIdx) => {
-          const installmentNo = inst.installmentNo ?? (instIdx + 1);
-          const dueDate = new Date(inst.dueDate);
-          const isPaid = inst.status === 'paid';
-          let paidDate: Date | undefined = inst.paidDate ? new Date(inst.paidDate) : undefined;
-          let daysDiff = 0;
-          let rating: DisciplineRating = 'UPCOMING';
-          let scoreImpact = 0;
+    loans.forEach((loan) => {
+      const resolved = resolveLoanSchedule(loan);
+      resolved.schedule.forEach((row) => {
+        const dueDate = new Date(row.dueDate);
+        const isPaid = row.status === 'paid';
+        const paidDate = row.paidDate ? new Date(row.paidDate) : undefined;
+        let daysDiff = 0;
+        let rating: DisciplineRating = 'UPCOMING';
+        let scoreImpact = 0;
 
-          if (isPaid) {
-            if (!paidDate) {
-              paidDate = new Date(dueDate.getTime() - 2 * 24 * 60 * 60 * 1000);
-            }
+        if (isPaid) {
+          if (paidDate) {
             daysDiff = Math.round((dueDate.getTime() - paidDate.getTime()) / (24 * 60 * 60 * 1000));
             if (daysDiff > 5) {
               rating = 'WAY_EARLY';
@@ -204,139 +145,35 @@ export function MemberFinancialDisciplineSection({
               scoreImpact = -18;
             }
           } else {
-            if (today.getTime() > dueDate.getTime()) {
-              rating = 'OVERDUE';
-              daysDiff = -Math.floor((today.getTime() - dueDate.getTime()) / (24 * 60 * 60 * 1000));
-              scoreImpact = -30;
-            } else {
-              rating = 'UPCOMING';
-              daysDiff = Math.floor((dueDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
-              scoreImpact = 0;
-            }
-          }
-
-          const safeStatus: 'paid' | 'pending' | 'overdue' | 'partial' =
-            inst.status === 'paid' || inst.status === 'overdue' || inst.status === 'partial'
-              ? inst.status
-              : 'pending';
-
-          const installmentExpected = inst.amount ?? inst.total ?? 0;
-
-          records.push({
-            id: `${loan.loanNo}-inst-${installmentNo}`,
-            installmentNo,
-            loanNo: loan.loanNo,
-            productName: loan.productName || 'General Loan',
-            dueDate,
-            paidDate,
-            expectedAmount: installmentExpected,
-            paidAmount: inst.paidAmount ?? (isPaid ? installmentExpected : 0),
-            rating,
-            daysDiff,
-            scoreImpact,
-            status: safeStatus,
-          });
-        });
-        return;
-      }
-
-      const loanInstallments = loan.installments || 12;
-      const installmentAmount =
-        loan.installmentAmount || Math.ceil((loan.totalAmount || loan.principalAmount * 1.12) / loanInstallments);
-      const paidTotal = loan.paidAmount || 0;
-      const numPaid = Math.min(
-        loanInstallments,
-        Math.floor(paidTotal / installmentAmount) || (loan.status === 'closed' ? loanInstallments : 6)
-      );
-
-      // Determine base disbursement date or fall back to realistic past timeline
-      const baseDate = loan.disbursementDate
-        ? new Date(loan.disbursementDate)
-        : loan.applicationDate
-        ? new Date(loan.applicationDate)
-        : new Date(2024, 0, 15);
-
-      for (let i = 1; i <= loanInstallments; i++) {
-        // Scheduled due date is the 10th of every month
-        const dueDate = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 10);
-        const isPaid = i <= numPaid || loan.status === 'closed';
-
-        let paidDate: Date | undefined;
-        let daysDiff = 0;
-        let rating: DisciplineRating = 'UPCOMING';
-        let scoreImpact = 0;
-        let status: 'paid' | 'pending' | 'overdue' | 'partial' = 'pending';
-
-        if (isPaid) {
-          status = 'paid';
-          // Create realistic and consistent punctuality variance for demonstration:
-          // Installment 1: Way early (8 days early)
-          // Installment 2: Early & Good (3 days early)
-          // Installment 3: Exactly on Due Date (10th)
-          // Installment 4: Late (4 days late)
-          // Installment 5: Way early (7 days early)
-          // Installment 6: Early & Good (2 days early)
-          // Installment 7: On Due Date
-          // ... etc.
-          const patternIndex = (i + loanIndex * 2) % 7;
-          let varianceDays = 0;
-
-          if (patternIndex === 0 || patternIndex === 4) {
-            varianceDays = 7 + ((i * 3) % 4); // 7 to 10 days early -> WAY_EARLY
-          } else if (patternIndex === 1 || patternIndex === 5) {
-            varianceDays = 2 + (i % 3); // 2 to 4 days early -> EARLY
-          } else if (patternIndex === 2 || patternIndex === 6) {
-            varianceDays = 0; // exactly on due date -> ON_TIME
-          } else {
-            varianceDays = -(3 + (i % 4)); // 3 to 6 days late -> LATE
-          }
-
-          paidDate = new Date(dueDate.getTime() - varianceDays * 24 * 60 * 60 * 1000);
-          daysDiff = varianceDays;
-
-          if (daysDiff > 5) {
-            rating = 'WAY_EARLY';
-            scoreImpact = 20;
-          } else if (daysDiff >= 1) {
-            rating = 'EARLY';
-            scoreImpact = 15;
-          } else if (daysDiff === 0) {
+            daysDiff = 0;
             rating = 'ON_TIME';
             scoreImpact = 8;
-          } else {
-            rating = 'LATE';
-            scoreImpact = -18;
           }
+        } else if (row.status === 'overdue' || (['active', 'disbursed', 'overdue'].includes(loan.status) && today.getTime() > dueDate.getTime())) {
+          rating = 'OVERDUE';
+          daysDiff = -Math.floor((today.getTime() - dueDate.getTime()) / (24 * 60 * 60 * 1000));
+          scoreImpact = -30;
         } else {
-          // Unpaid
-          if (today.getTime() > dueDate.getTime()) {
-            rating = 'OVERDUE';
-            status = 'overdue';
-            daysDiff = -Math.floor((today.getTime() - dueDate.getTime()) / (24 * 60 * 60 * 1000));
-            scoreImpact = -30;
-          } else {
-            rating = 'UPCOMING';
-            status = 'pending';
-            daysDiff = Math.floor((dueDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
-            scoreImpact = 0;
-          }
+          rating = 'UPCOMING';
+          daysDiff = Math.floor((dueDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+          scoreImpact = 0;
         }
 
         records.push({
-          id: `${loan.loanNo}-inst-${i}`,
-          installmentNo: i,
+          id: `${loan.loanNo}-inst-${row.installmentNo}`,
+          installmentNo: row.installmentNo,
           loanNo: loan.loanNo,
-          productName: loan.productName || 'General Loan',
+          productName: loan.productName || 'Cooperative Loan',
           dueDate,
           paidDate,
-          expectedAmount: installmentAmount,
-          paidAmount: isPaid ? installmentAmount : 0,
+          expectedAmount: row.total,
+          paidAmount: row.paidAmount,
           rating,
           daysDiff,
           scoreImpact,
-          status,
+          status: row.status,
         });
-      }
+      });
     });
 
     return records;
@@ -357,7 +194,7 @@ export function MemberFinancialDisciplineSection({
         overdue: 0,
         upcoming: 0,
         punctualityPercent: 100,
-        recommendation: 'Eligible for Standard New Member Loans up to ৳ 100,000.',
+        recommendation: 'No repayment installments recorded yet; loan eligibility follows cooperative KYC and savings policy.',
         riskLevel: 'Normal Risk',
       };
     }
@@ -381,29 +218,29 @@ export function MemberFinancialDisciplineSection({
     computedScore -= late * 18 + overdue * 35;
     computedScore = Math.max(320, Math.min(960, computedScore));
 
-    let tier = 'Grade A+ • Exceptional Prime Borrower';
+    let tier = 'Grade A+ • Prime Standing';
     let tierGrade = 'A+';
     let recommendation =
-      'High Financial Discipline: Pre-approved for Maximum Credit Expansion (up to ৳ 500,000+) with preferred interest rate.';
+      'Strong Financial Discipline: Timely repayment history verified from cooperative ledger records.';
     let riskLevel = 'Very Low Risk (High Trust)';
 
     if (computedScore < 600 || overdue > 0) {
-      tier = 'Grade D • Caution / High Risk';
+      tier = 'Grade D • Caution / Elevated Risk';
       tierGrade = 'D';
       recommendation =
-        'Financial Discipline Alert: Late or overdue records detected. Additional guarantor and strict verification required for future disbursements.';
+        'Financial Discipline Alert: Late or overdue installments detected. Additional guarantor review recommended.';
       riskLevel = 'Elevated Risk';
     } else if (computedScore < 720 || late > 2) {
       tier = 'Grade B • Standard Standing';
       tierGrade = 'B';
       recommendation =
-        'Standard Eligibility: Eligible for routine cooperative renewals with regular institutional guarantor.';
+        'Standard Standing: Eligible for standard cooperative credit subject to branch approval.';
       riskLevel = 'Moderate Risk';
     } else if (computedScore < 840) {
-      tier = 'Grade A • Very Good Discipline';
+      tier = 'Grade A • Good Discipline';
       tierGrade = 'A';
       recommendation =
-        'Good Repayment Consistency: Eligible for 120% credit limit upgrade and rapid approval routing.';
+        'Consistent Repayment Compliance: Eligible for standard cooperative loan processing.';
       riskLevel = 'Low Risk';
     }
 
@@ -475,8 +312,113 @@ export function MemberFinancialDisciplineSection({
     return pages;
   };
 
+  // Print Financial Discipline & Credit Standing Certificate ONLY (never prints repayment schedule)
   const handlePrintDiscipline = () => {
-    if (!printRef.current) return;
+    const printWindow = window.open('', '_blank', 'width=850,height=680');
+    if (!printWindow) {
+      alert('Please allow popups to print');
+      return;
+    }
+
+    const generatedDate = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    const loanRows = loans
+      .map(
+        (l) => `
+      <tr>
+        <td>${l.loanNo}</td>
+        <td>${l.productName}</td>
+        <td style="text-align:right;">৳ ${l.principalAmount.toLocaleString()}</td>
+        <td style="text-align:right;">৳ ${l.paidAmount.toLocaleString()}</td>
+        <td style="text-align:right;">৳ ${l.dueAmount.toLocaleString()}</td>
+        <td style="text-align:center;">${String(l.status).replace('_', ' ').toUpperCase()}</td>
+      </tr>
+    `
+      )
+      .join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Financial Discipline Report - ${memberName} (${memberAccountNo})</title>
+          <style>
+            @page { size: A4 portrait; margin: 14mm; }
+            body { font-family: system-ui, -apple-system, sans-serif; font-size: 11px; color: #0f172a; margin: 0; }
+            .header { border-bottom: 2px solid #0f766e; padding-bottom: 10px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-end; }
+            h1 { margin: 0; font-size: 18px; color: #0f766e; }
+            .meta { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; }
+            .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+            .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center; }
+            .kpi .val { font-size: 18px; font-weight: 800; color: #0f172a; }
+            .kpi .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            th { background: #0f766e; color: #fff; padding: 7px 8px; text-align: left; font-size: 10px; }
+            td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+            .note { margin-top: 18px; padding: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; }
+            .sig { margin-top: 40px; display: flex; justify-content: space-between; }
+            .sig div { border-top: 1px solid #64748b; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>SOMITY ONLINE COOPERATIVE SOCIETY</h1>
+              <div style="color:#475569;font-size:10px;">Official Member Credit Discipline &amp; Standing Report</div>
+            </div>
+            <div style="text-align:right;font-size:10px;color:#475569;">Generated: ${generatedDate}</div>
+          </div>
+
+          <div class="meta">
+            <strong>Member:</strong> ${memberName} &nbsp;|&nbsp;
+            <strong>Member ID:</strong> ${memberAccountNo} &nbsp;|&nbsp;
+            <strong>Branch:</strong> ${memberBranch} &nbsp;|&nbsp;
+            <strong>Standing:</strong> ${metrics.tier}
+          </div>
+
+          <div class="kpis">
+            <div class="kpi"><div class="lbl">Discipline Score</div><div class="val">${metrics.score}</div></div>
+            <div class="kpi"><div class="lbl">Punctuality</div><div class="val">${metrics.punctualityPercent}%</div></div>
+            <div class="kpi"><div class="lbl">Paid Installments</div><div class="val">${metrics.totalPaid}</div></div>
+            <div class="kpi"><div class="lbl">Overdue / Risk</div><div class="val">${metrics.overdue} (${metrics.riskLevel})</div></div>
+          </div>
+
+          <h3 style="margin:0 0 6px;font-size:12px;">Member Loan Portfolio Summary (${loans.length} Accounts)</h3>
+          ${
+            loans.length > 0
+              ? `<table>
+                  <thead>
+                    <tr><th>Loan No</th><th>Product</th><th style="text-align:right;">Principal</th><th style="text-align:right;">Paid</th><th style="text-align:right;">Due</th><th style="text-align:center;">Status</th></tr>
+                  </thead>
+                  <tbody>${loanRows}</tbody>
+                </table>`
+              : '<p style="color:#64748b;">This member has no loan accounts on record.</p>'
+          }
+
+          <div class="note"><strong>Officer Assessment:</strong> ${metrics.recommendation}</div>
+
+          <div class="sig">
+            <div>Credit Analyst</div>
+            <div>Branch Manager</div>
+            <div>Verified Copy</div>
+          </div>
+
+          <script>
+            window.onload = function() { window.print(); window.onafterprint = function() { window.close(); }; };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  // Explicit Print Repayment Schedule (only for an actual loan account)
+  const handlePrintRepaymentSchedule = () => {
+    if (!currentLoan || amortization.schedule.length === 0) return;
     const printWindow = window.open('', '_blank', 'width=900,height=750');
     if (!printWindow) {
       alert('Please allow popups to print');
@@ -493,7 +435,7 @@ export function MemberFinancialDisciplineSection({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Repayment Schedule - ${memberName} (${memberAccountNo})</title>
+          <title>Repayment Schedule - ${currentLoan.loanNo} (${memberAccountNo})</title>
           <style>
             @page { size: portrait; margin: 12mm; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 11px; color: #0f172a; padding: 15px; margin: 0; }
@@ -515,7 +457,6 @@ export function MemberFinancialDisciplineSection({
             .amort-table tr:nth-child(even) td { background: #f8fafc; }
             .text-left { text-align: left; }
             .text-right { text-align: right; }
-            .footer-notes { margin-top: 25px; display: flex; justify-content: space-between; font-size: 9px; color: #64748b; }
             .sig-area { margin-top: 35px; display: flex; justify-content: space-between; font-size: 10px; color: #475569; }
             .sig-line { border-top: 1px solid #94a3b8; width: 140px; text-align: center; padding-top: 4px; }
           </style>
@@ -523,12 +464,12 @@ export function MemberFinancialDisciplineSection({
         <body>
           <div class="header-flex">
             <div>
-              <h1 class="bank-title">Somobay Somity</h1>
+              <h1 class="bank-title">Somity Online</h1>
               <div style="font-size: 10px; color: #64748b; margin-top: 2px;">Co-operative Society · Member Credit Facility</div>
             </div>
             <div>
-              <div class="sched-title">Repayment Schedule</div>
-              <div class="prod-title">${currentLoan?.productName || 'Personal Loan'}</div>
+              <div class="sched-title">Official Loan Repayment Schedule</div>
+              <div class="prod-title">${currentLoan.productName}</div>
               <div class="gen-date">Generated: ${generatedDate}</div>
             </div>
           </div>
@@ -538,35 +479,37 @@ export function MemberFinancialDisciplineSection({
             <strong>Member Name:</strong> ${memberName} &nbsp;|&nbsp;
             <strong>Member ID:</strong> ${memberAccountNo} &nbsp;|&nbsp;
             <strong>Branch:</strong> ${memberBranch} &nbsp;|&nbsp;
-            <strong>Loan Ref:</strong> ${currentLoan?.loanNo || 'LOAN-001'}
+            <strong>Loan No:</strong> ${currentLoan.loanNo}
           </div>
 
-          <div class="section-title">Loan Summary</div>
+          <div class="section-title">Approved Loan Summary</div>
           <table class="summary-table">
             <tbody>
-              <tr><td class="summary-label">Loan Amount</td><td class="summary-val">BDT ${amortization.loanAmount.toLocaleString('en-IN')}</td></tr>
-              <tr><td class="summary-label">Interest Rate</td><td class="summary-val">${amortization.interestRate.toFixed(2)}% yearly</td></tr>
-              <tr><td class="summary-label">Tenure</td><td class="summary-val">${amortization.tenureMonths} months</td></tr>
-              <tr><td class="summary-label">Monthly EMI</td><td class="summary-val">BDT ${amortization.monthlyEmi.toLocaleString('en-IN')}</td></tr>
+              <tr><td class="summary-label">Approved Principal</td><td class="summary-val">BDT ${amortization.loanAmount.toLocaleString('en-IN')}</td></tr>
+              <tr><td class="summary-label">Interest Rate</td><td class="summary-val">${amortization.interestRate.toFixed(2)}% yearly (${currentLoan.interestType === 'declining' ? 'Reducing' : 'Flat'})</td></tr>
+              <tr><td class="summary-label">Installments</td><td class="summary-val">${amortization.tenureMonths} ${currentLoan.installmentType || 'Monthly'}</td></tr>
+              <tr><td class="summary-label">Installment Amount</td><td class="summary-val">BDT ${amortization.monthlyEmi.toLocaleString('en-IN')}</td></tr>
               <tr><td class="summary-label">Total Interest</td><td class="summary-val">BDT ${amortization.totalInterest.toLocaleString('en-IN')}</td></tr>
               <tr><td class="summary-label" style="border-bottom:none;">Total Payable</td><td class="summary-val" style="border-bottom:none;">BDT ${amortization.totalPayable.toLocaleString('en-IN')}</td></tr>
             </tbody>
           </table>
 
-          <div class="section-title">Monthly Amortization Schedule</div>
+          <div class="section-title">Installment Schedule</div>
           <table class="amort-table">
             <thead>
               <tr>
-                <th class="text-left" style="width: 15%;">Month</th>
-                <th class="text-right" style="width: 28%;">Principal (BDT)</th>
-                <th class="text-right" style="width: 28%;">Interest (BDT)</th>
-                <th class="text-right" style="width: 29%;">Balance (BDT)</th>
+                <th class="text-left" style="width: 12%;">#</th>
+                <th class="text-left" style="width: 22%;">Due Date</th>
+                <th class="text-right" style="width: 22%;">Principal (BDT)</th>
+                <th class="text-right" style="width: 22%;">Interest (BDT)</th>
+                <th class="text-right" style="width: 22%;">Balance (BDT)</th>
               </tr>
             </thead>
             <tbody>
               ${amortization.schedule.map(row => `
                 <tr>
                   <td class="text-left font-medium">${row.month}</td>
+                  <td class="text-left">${row.dueDate.toLocaleDateString()}</td>
                   <td class="text-right">${row.principal.toLocaleString('en-IN')}</td>
                   <td class="text-right">${row.interest.toLocaleString('en-IN')}</td>
                   <td class="text-right font-bold">${row.balance.toLocaleString('en-IN')}</td>
@@ -575,14 +518,9 @@ export function MemberFinancialDisciplineSection({
             </tbody>
           </table>
 
-          <div class="footer-notes">
-            <span>Generated by Somobay Somity ERP · somity.online</span>
-            <span>Page 1 of 1</span>
-          </div>
-
           <div class="sig-area">
-            <div class="sig-line">Prepared By (Teller)</div>
-            <div class="sig-line">Credit Officer</div>
+            <div class="sig-line">Prepared By (Officer)</div>
+            <div class="sig-line">Credit Approver</div>
             <div class="sig-line">Member Acceptance</div>
           </div>
 
@@ -722,16 +660,26 @@ export function MemberFinancialDisciplineSection({
                 Co-operative Society · Member Credit Facility
               </span>
             </div>
-            <div className="text-left sm:text-right">
-              <h3 className="text-base font-extrabold text-slate-900 tracking-tight leading-none">
-                Repayment Schedule
-              </h3>
-              <span className="text-xs font-bold text-[#0066b2] block mt-1">
-                {currentLoan.productName || 'Personal Loan'}
-              </span>
-              <span className="text-[11px] text-slate-500 font-medium block">
-                Generated: {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
-              </span>
+            <div className="text-left sm:text-right flex flex-col sm:items-end gap-1">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 tracking-tight leading-none">
+                  Repayment Schedule — {currentLoan.loanNo}
+                </h3>
+                <span className="text-xs font-bold text-[#0066b2] block mt-1">
+                  {currentLoan.productName} • Member {memberAccountNo}
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium block">
+                  Generated: {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handlePrintRepaymentSchedule}
+                className="px-3 py-1 bg-[#0066b2] hover:bg-blue-800 text-white text-[11px] font-bold rounded-md flex items-center gap-1.5"
+              >
+                <i className="fa-solid fa-calendar-check"></i>
+                Print Repayment Schedule
+              </button>
             </div>
           </div>
 

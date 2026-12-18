@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback, use } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/Badge';
@@ -8,9 +8,19 @@ import { MemberIdCardModal } from '@/components/members/MemberIdCardModal';
 import { EditMemberDetailsModal } from '@/components/members/EditMemberDetailsModal';
 import { SignatureBox } from '@/components/common/SignatureBox';
 import { MemberFinancialDisciplineSection } from '@/components/members/MemberFinancialDisciplineSection';
+import { extractMemberInfo } from '@/lib/loan-calculator';
 import { Member, DepositAccount, LoanAccount } from '@/types';
-import { use } from 'react';
 import Link from 'next/link';
+
+interface AuditLogDoc {
+  _id: string;
+  action: string;
+  userEmail?: string;
+  userRole?: string;
+  userName?: string;
+  details?: string;
+  createdAt?: string;
+}
 
 export default function MemberDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = use(params);
@@ -19,24 +29,35 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
   const [deposits, setDeposits] = useState<DepositAccount[]>([]);
   const [loans, setLoans] = useState<LoanAccount[]>([]);
   const [guaranteedLoans, setGuaranteedLoans] = useState<LoanAccount[]>([]);
+  const [guaranteeHistory, setGuaranteeHistory] = useState<LoanAccount[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [showIdCard, setShowIdCard] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
   const otherBooksRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch(`/api/members/${id}`)
-      .then(r => r.json())
-      .then(data => {
-        setMember(data.member ?? null);
-        setDeposits(data.deposits ?? []);
-        setLoans(data.loans ?? []);
-        setGuaranteedLoans(data.guaranteedLoans ?? []);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+  const loadMemberProfile = useCallback(async () => {
+    if (!id) return;
+    try {
+      const res = await fetch(`/api/members/${id}`, { cache: 'no-store' });
+      const data = await res.json();
+      setMember(data.member ?? null);
+      setDeposits(data.deposits ?? []);
+      setLoans(data.loans ?? []);
+      setGuaranteedLoans(data.guaranteedLoans ?? []);
+      setGuaranteeHistory(data.guaranteeHistory ?? []);
+      setAuditLogs(data.auditLogs ?? []);
+    } catch {
+      // Keep existing state if transient refresh error occurs
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
+
+  useEffect(() => {
+    loadMemberProfile();
+  }, [loadMemberProfile]);
 
   const handlePrintOtherBooks = () => {
     if (!otherBooksRef.current || !member) return;
@@ -236,12 +257,32 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                 <span className="text-slate-400 font-medium">National ID (NID):</span>
                 <span className="font-bold text-slate-800 font-mono">{member.nid}</span>
               </div>
+              {member.birthId && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400 font-medium">Birth Reg. ID:</span>
+                  <span className="font-bold text-slate-800 font-mono">{member.birthId}</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400 font-medium">Date of Birth:</span>
                 <span className="font-bold text-slate-800">
                   {member.dateOfBirth ? new Date(member.dateOfBirth).toLocaleDateString() : 'N/A'}
                 </span>
               </div>
+              {(member.gender || member.maritalStatus) && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400 font-medium">Gender / Marital:</span>
+                  <span className="font-bold text-slate-800">
+                    {[member.gender, member.maritalStatus].filter(Boolean).join(' • ')}
+                  </span>
+                </div>
+              )}
+              {member.occupation && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400 font-medium">Occupation:</span>
+                  <span className="font-bold text-slate-800">{member.occupation}</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400 font-medium">Opening / Join Date:</span>
                 <span className="font-bold text-slate-800">
@@ -266,14 +307,30 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                 <span className="text-slate-400 font-medium">Mobile:</span>
                 <span className="font-bold text-slate-800">{member.mobile}</span>
               </div>
+              {member.email && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400 font-medium">Email:</span>
+                  <span className="font-bold text-slate-800 break-all">{member.email}</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400 font-medium">Branch:</span>
                 <span className="font-bold text-slate-800">{member.branch}</span>
               </div>
-              <div className="py-1">
-                <span className="text-slate-400 font-medium block mb-0.5">Address:</span>
-                <span className="font-semibold text-slate-700 leading-tight block">{member.address || 'Not recorded'}</span>
+              <div className="py-1 border-b border-slate-50">
+                <span className="text-slate-400 font-medium block mb-0.5">Present Address:</span>
+                <span className="font-semibold text-slate-700 leading-tight block">
+                  {member.presentAddress || member.address || 'Not recorded'}
+                </span>
               </div>
+              {member.permanentAddress && (
+                <div className="py-1">
+                  <span className="text-slate-400 font-medium block mb-0.5">Permanent Address:</span>
+                  <span className="font-semibold text-slate-700 leading-tight block">
+                    {member.permanentAddress}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Member Specimen Signature Box */}
@@ -459,18 +516,27 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                   </div>
 
                   <div className="space-y-1.5 flex-1 min-w-0">
-                    <h5 className="font-bold text-slate-900 text-sm leading-tight">{member.guarantor.name}</h5>
+                    {member.guarantor.memberId ? (
+                      <Link
+                        href={`/members/${member.guarantor.memberId}`}
+                        className="font-bold text-blue-700 hover:underline text-sm leading-tight block"
+                      >
+                        {member.guarantor.name}
+                      </Link>
+                    ) : (
+                      <h5 className="font-bold text-slate-900 text-sm leading-tight">{member.guarantor.name}</h5>
+                    )}
 
                     {member.guarantor.accountNo ? (
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-slate-400 font-medium">Account:</span>
+                        <span className="text-[10px] text-slate-400 font-medium">Member ID:</span>
                         <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                           {member.guarantor.accountNo}
                         </span>
                       </div>
                     ) : (
                       <span className="inline-block text-[10px] text-slate-500 font-medium bg-slate-100 px-2 py-0.5 rounded">
-                        External Institutional Guarantor
+                        External Guarantor
                       </span>
                     )}
 
@@ -655,30 +721,89 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
             )}
           </div>
 
-          {/* Active Loan Details (Loans taken by this Member) */}
+          {/* Active Loan Details (Loans taken by this Member) + Linked Loan Guarantors */}
           {loans.length > 0 && (
             <div className="bg-white rounded-xl border border-slate-200 p-6 card-shadow space-y-4">
-              <h3 className="font-bold text-slate-800 text-sm border-b border-slate-100 pb-3 flex items-center gap-2">
-                <i className="fa-solid fa-hand-holding-dollar text-amber-600"></i>
-                Active Loans Taken By Member ({loans.length})
-              </h3>
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+                  <i className="fa-solid fa-hand-holding-dollar text-amber-600"></i>
+                  Loans Taken By Member ({loans.length})
+                </h3>
+                <Link href="/loans/apply" className="text-xs font-bold text-blue-600 hover:underline">
+                  + New Loan Application
+                </Link>
+              </div>
               <div className="space-y-3 text-xs">
-                {loans.map(loan => (
-                  <div key={loan._id || loan.id} className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex justify-between items-center">
-                    <div>
-                      <h4 className="font-bold text-slate-900">{loan.loanNo} — {loan.productName}</h4>
-                      <span className="text-slate-400 text-[10px]">
-                        Disbursed Principal: ৳ {loan.principalAmount.toLocaleString()}
-                      </span>
+                {loans.map(loan => {
+                  const loanId = String(loan._id || loan.id);
+                  const guarantor = loan.guarantorStatus === 'terminated'
+                    ? null
+                    : extractMemberInfo(loan.guarantorMemberId, {
+                        name: loan.guarantorName,
+                        accountNo: loan.guarantorAccountNo,
+                        phone: loan.guarantorPhone,
+                        nid: loan.guarantorNid,
+                      });
+                  const hasGuarantor = Boolean(guarantor && (guarantor.name || guarantor.id));
+
+                  return (
+                    <div key={loanId} className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+                      <div className="flex justify-between items-start gap-3">
+                        <div>
+                          <Link href={`/loans/${loanId}`} className="font-bold text-slate-900 hover:text-blue-600 transition-colors">
+                            {loan.loanNo} — {loan.productName}
+                          </Link>
+                          <span className="text-slate-500 text-[11px] block mt-0.5">
+                            Principal: ৳ {loan.principalAmount.toLocaleString()} • Total Payable: ৳ {loan.totalAmount.toLocaleString()} • {loan.installments} ({loan.installmentType})
+                          </span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-bold text-rose-600 text-sm block">
+                            ৳ {loan.dueAmount.toLocaleString()} due
+                          </span>
+                          <div className="flex items-center justify-end gap-2 mt-1">
+                            <Badge variant={loan.status === 'active' || loan.status === 'disbursed' ? 'success' : loan.status === 'closed' ? 'neutral' : 'warning'}>
+                              {String(loan.status).replace('_', ' ')}
+                            </Badge>
+                            <Link href={`/loans/${loanId}`} className="text-[11px] font-bold text-blue-600 hover:underline">
+                              Details →
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        {hasGuarantor && guarantor ? (
+                          <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                            <span className="font-bold text-indigo-700 flex items-center gap-1">
+                              <i className="fa-solid fa-user-shield text-[10px]"></i>
+                              Loan Guarantor:
+                            </span>
+                            {guarantor.id ? (
+                              <Link href={`/members/${guarantor.id}`} className="font-bold text-blue-700 hover:underline">
+                                {guarantor.name} {guarantor.accountNo ? `(${guarantor.accountNo})` : ''}
+                              </Link>
+                            ) : (
+                              <span className="font-bold text-slate-800">{guarantor.name}</span>
+                            )}
+                            {loan.guarantorRelation && (
+                              <span className="px-1.5 py-0.5 bg-white border border-slate-200 rounded text-[10px]">{loan.guarantorRelation}</span>
+                            )}
+                            {guarantor.mobile && <span className="text-slate-500 font-mono">{guarantor.mobile}</span>}
+                          </div>
+                        ) : (
+                          <span className="text-amber-700 font-medium">
+                            <i className="fa-solid fa-circle-info mr-1"></i>
+                            {loan.guarantorStatus === 'terminated' ? 'Guarantor terminated — assign replacement on loan details' : 'No guarantor assigned on this loan'}
+                          </span>
+                        )}
+                        <Link href={`/loans/${loanId}`} className="text-[10px] font-bold text-indigo-600 hover:underline">
+                          Manage Guarantor
+                        </Link>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className="font-bold text-rose-600 text-sm block">
-                        ৳ {loan.dueAmount.toLocaleString()} due
-                      </span>
-                      <Badge variant={loan.status === 'active' ? 'success' : 'warning'}>{loan.status}</Badge>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -762,71 +887,188 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {guaranteedLoans.map(loan => (
-                      <tr key={loan._id || loan.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-3 px-3 font-mono font-bold text-indigo-600">
-                          {loan.loanNo}
-                          {loan.disbursementDate && (
-                            <span className="block text-[10px] text-slate-400 font-normal font-sans">
-                              {new Date(loan.disbursementDate).toLocaleDateString()}
+                    {guaranteedLoans.map(loan => {
+                      const loanId = String(loan._id || loan.id);
+                      const borrower = extractMemberInfo(loan.memberId, { name: loan.memberName });
+                      return (
+                        <tr key={loanId} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-indigo-600">
+                            <Link href={`/loans/${loanId}`} className="hover:underline">
+                              {loan.loanNo}
+                            </Link>
+                            {loan.disbursementDate && (
+                              <span className="block text-[10px] text-slate-400 font-normal font-sans">
+                                {new Date(loan.disbursementDate).toLocaleDateString()}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3">
+                            <Link
+                              href={borrower.id ? `/members/${borrower.id}` : '#'}
+                              className="font-bold text-slate-800 hover:text-blue-600 block transition-colors"
+                            >
+                              {borrower.name || loan.memberName}
+                            </Link>
+                            <span className="text-[10px] text-slate-400 font-mono block">
+                              {borrower.accountNo || (borrower.id ? borrower.id.slice(-6) : 'N/A')}
+                              {borrower.mobile ? ` • ${borrower.mobile}` : ''}
                             </span>
-                          )}
-                        </td>
+                          </td>
 
-                        <td className="py-3 px-3">
-                          <Link
-                            href={loan.memberId ? `/members/${loan.memberId}` : '#'}
-                            className="font-bold text-slate-800 hover:text-blue-600 block transition-colors"
-                          >
-                            {loan.memberName}
-                          </Link>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            Borrower ID: {loan.memberId ? String(loan.memberId).slice(-6) : 'N/A'}
-                          </span>
-                        </td>
+                          <td className="py-3 px-3">
+                            <span className="font-medium text-slate-700 block">{loan.productName}</span>
+                            <span className="text-[10px] text-slate-400">{loan.branch || borrower.branch || 'Main Branch'}</span>
+                          </td>
 
-                        <td className="py-3 px-3">
-                          <span className="font-medium text-slate-700 block">{loan.productName}</span>
-                          <span className="text-[10px] text-slate-400">{loan.branch || 'Main Branch'}</span>
-                        </td>
+                          <td className="py-3 px-3 text-right font-bold text-slate-800">
+                            ৳ {loan.principalAmount.toLocaleString()}
+                          </td>
 
-                        <td className="py-3 px-3 text-right font-bold text-slate-800">
-                          ৳ {loan.principalAmount.toLocaleString()}
-                        </td>
+                          <td className="py-3 px-3 text-right font-black text-rose-600">
+                            ৳ {loan.dueAmount.toLocaleString()}
+                          </td>
 
-                        <td className="py-3 px-3 text-right font-black text-rose-600">
-                          ৳ {loan.dueAmount.toLocaleString()}
-                        </td>
+                          <td className="py-3 px-3 text-center">
+                            <Badge
+                              variant={
+                                loan.status === 'active' || loan.status === 'disbursed'
+                                  ? 'success'
+                                  : loan.status === 'pending_approval'
+                                  ? 'warning'
+                                  : 'neutral'
+                              }
+                            >
+                              {String(loan.status).replace('_', ' ').toUpperCase()}
+                            </Badge>
+                          </td>
 
-                        <td className="py-3 px-3 text-center">
-                          <Badge
-                            variant={
-                              loan.status === 'active' || loan.status === 'disbursed'
-                                ? 'success'
-                                : loan.status === 'pending_approval'
-                                ? 'warning'
-                                : 'neutral'
-                            }
-                          >
-                            {String(loan.status).replace('_', ' ').toUpperCase()}
-                          </Badge>
-                        </td>
-
-                        <td className="py-3 px-3 text-center">
-                          <Link
-                            href={loan.memberId ? `/members/${loan.memberId}` : '/loans'}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] rounded transition-colors inline-flex items-center gap-1"
-                            title="View borrower details"
-                          >
-                            <i className="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
-                            View
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="py-3 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <Link
+                                href={borrower.id ? `/members/${borrower.id}` : '/members'}
+                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] rounded transition-colors inline-flex items-center gap-1"
+                                title="View borrower profile"
+                              >
+                                Member
+                              </Link>
+                              <Link
+                                href={`/loans/${loanId}`}
+                                className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[10px] rounded transition-colors inline-flex items-center gap-1"
+                                title="View loan & guarantee details"
+                              >
+                                Loan
+                              </Link>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+            )}
+
+            {/* Guarantee History (Former / Terminated / Reassigned Guarantees) */}
+            {guaranteeHistory.length > 0 && (
+              <div className="pt-4 border-t border-slate-100 space-y-2">
+                <h4 className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <i className="fa-solid fa-clock-rotate-left text-slate-400"></i>
+                  Previous / Changed Guarantee History
+                </h4>
+                <div className="space-y-1.5 text-[11px]">
+                  {guaranteeHistory.flatMap(hl => {
+                    const bInfo = extractMemberInfo(hl.memberId, { name: hl.memberName });
+                    return (hl.guarantorHistory || [])
+                      .filter(h => String(h.guarantorMemberId || '') === String(member._id || member.id) || h.guarantorAccountNo === member.accountNo)
+                      .map((h, idx) => (
+                        <div key={`${hl._id || hl.loanNo}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                          <div>
+                            <Link href={`/loans/${hl._id || hl.id}`} className="font-bold text-indigo-700 hover:underline font-mono">
+                              {hl.loanNo}
+                            </Link>
+                            <span className="text-slate-600 ml-2">
+                              Borrower: <Link href={bInfo.id ? `/members/${bInfo.id}` : '#'} className="font-semibold hover:underline">{bInfo.name || hl.memberName}</Link>
+                            </span>
+                            {h.reason && <span className="text-slate-500 ml-2">• Reason: {h.reason}</span>}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-slate-400">
+                              {h.assignedAt ? new Date(h.assignedAt).toLocaleDateString() : ''}
+                              {h.endedAt ? ` → ${new Date(h.endedAt).toLocaleDateString()}` : ''}
+                            </span>
+                            <Badge variant={h.status === 'active' ? 'success' : 'neutral'}>
+                              {String(h.status || 'replaced').toUpperCase()}
+                            </Badge>
+                          </div>
+                        </div>
+                      ));
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Section 4: Member KYC Audit Trail History */}
+          <div className="bg-white rounded-xl border border-slate-200 p-6 card-shadow space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                  <i className="fa-solid fa-clock-rotate-left text-blue-600"></i>
+                  KYC &amp; Record Change Audit History
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Server-verified audit trail of profile registrations, KYC updates, and status transitions.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-bold text-[11px] rounded-full">
+                {(member.auditHistory?.length || 0) || auditLogs.length} Events
+              </span>
+            </div>
+
+            {member.auditHistory && member.auditHistory.length > 0 ? (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {member.auditHistory.slice(0, 20).map((entry, idx) => (
+                  <div key={idx} className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800">{entry.summary}</span>
+                      <span className="text-[10px] text-slate-500">
+                        By <strong className="text-slate-700">{entry.editedBy}</strong>
+                        {entry.editedByRole ? ` (${entry.editedByRole})` : ''} •{' '}
+                        {entry.editedAt ? new Date(entry.editedAt).toLocaleString() : ''}
+                      </span>
+                    </div>
+                    {entry.changes && entry.changes.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-slate-200/60">
+                        {entry.changes.map((c, cIdx) => (
+                          <div key={cIdx} className="text-[11px] bg-white px-2 py-1 rounded border border-slate-100">
+                            <span className="font-bold text-slate-700">{c.label || c.field}:</span>{' '}
+                            <span className="text-rose-600 line-through">{c.oldValue || 'empty'}</span>{' '}
+                            <span className="text-slate-400">→</span>{' '}
+                            <span className="text-emerald-700 font-semibold">{c.newValue || 'empty'}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : auditLogs.length > 0 ? (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {auditLogs.map(log => (
+                  <div key={log._id} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs flex justify-between items-center gap-2">
+                    <div>
+                      <span className="font-bold text-slate-800">{log.action}</span>
+                      {log.details && <span className="text-slate-500 ml-2">{log.details}</span>}
+                    </div>
+                    <span className="text-[10px] text-slate-400 shrink-0">
+                      {log.userName || log.userEmail || log.userRole || 'System'} • {log.createdAt ? new Date(log.createdAt).toLocaleDateString() : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 text-center py-4">No KYC edit history recorded yet.</p>
             )}
           </div>
         </div>
@@ -846,6 +1088,7 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
           onClose={() => setShowEditModal(false)}
           member={member}
           onUpdated={updatedMember => setMember(updatedMember)}
+          onRefresh={loadMemberProfile}
         />
       )}
 

@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import LoanAccount from '@/models/LoanAccount';
+import LoanProduct from '@/models/LoanProduct';
+import Member from '@/models/Member';
 import Approval from '@/models/Approval';
+import AuditLog from '@/models/AuditLog';
+import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
+import { buildLoanSchedule } from '@/lib/loan-calculator';
 import { createWithSequentialCode, approvalNoSequence } from '@/lib/sequence';
 
 export async function GET(req: NextRequest) {
@@ -11,28 +17,44 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get('search') || '';
     const status = searchParams.get('status') || '';
     const branch = searchParams.get('branch') || '';
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '20');
+    const memberId = searchParams.get('memberId') || '';
+    const guarantorMemberId = searchParams.get('guarantorMemberId') || '';
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.max(1, Math.min(200, parseInt(searchParams.get('limit') || '20', 10) || 20));
 
     const query: Record<string, unknown> = {};
     if (search) {
       query.$or = [
         { loanNo: { $regex: search, $options: 'i' } },
         { memberName: { $regex: search, $options: 'i' } },
+        { guarantorName: { $regex: search, $options: 'i' } },
+        { guarantorAccountNo: { $regex: search, $options: 'i' } },
       ];
     }
     if (status) query.status = status;
     if (branch) query.branch = branch;
+    if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
+      query.memberId = memberId;
+    }
+    if (guarantorMemberId && mongoose.Types.ObjectId.isValid(guarantorMemberId)) {
+      query.guarantorMemberId = guarantorMemberId;
+      query.guarantorStatus = { $ne: 'terminated' };
+    }
 
     const total = await LoanAccount.countDocuments(query);
     const loans = await LoanAccount.find(query)
+      .populate('memberId', 'accountNo name mobile nid branch photo status')
+      .populate(
+        'guarantorMemberId',
+        'accountNo name mobile nid address presentAddress occupation photo signature branch status totalDeposit'
+      )
       .sort({ applicationDate: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean();
 
     const outstanding = await LoanAccount.aggregate([
-      { $match: { status: { $in: ['active', 'disbursed'] } } },
+      { $match: { status: { $in: ['active', 'disbursed', 'overdue'] } } },
       { $group: { _id: null, total: { $sum: '$dueAmount' } } },
     ]);
 
@@ -48,100 +70,249 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
+    if (!hasMinRole(sessionUser.role, 'Officer')) {
+      return NextResponse.json(
+        { error: 'Forbidden — only Officer or higher roles can submit loan applications.' },
+        { status: 403 }
+      );
+    }
+
     await connectDB();
     const body = await req.json();
 
-    const year = new Date().getFullYear();
-
-    // Calculate interest and totals
-    const principal = parseFloat(body.principalAmount);
-    const rate = parseFloat(body.interestRate) / 100;
-    const months = parseInt(body.installments);
-    const installmentType: string = body.installmentType || 'Monthly';
-    const interestAmount = principal * rate * (months / 12);
-    const totalAmount = principal + interestAmount;
-    const installmentAmount = Math.ceil(totalAmount / months);
-
-    // Generate installment schedule
-    const schedule: Array<{
-      dueDate: Date;
-      principal: number;
-      interest: number;
-      total: number;
-      paidAmount: number;
-      status: string;
-    }> = [];
-    const startDate = new Date();
-    const principalPerInstallment = Math.floor(principal / months);
-    const interestPerInstallment = Math.ceil(interestAmount / months);
-
-    for (let i = 1; i <= months; i++) {
-      const dueDate = new Date(startDate);
-      if (installmentType === 'Monthly') {
-        dueDate.setMonth(dueDate.getMonth() + i);
-      } else if (installmentType === 'Weekly') {
-        dueDate.setDate(dueDate.getDate() + i * 7);
-      } else {
-        dueDate.setDate(dueDate.getDate() + i);
-      }
-      schedule.push({
-        dueDate,
-        principal: principalPerInstallment,
-        interest: interestPerInstallment,
-        total: installmentAmount,
-        paidAmount: 0,
-        status: 'pending',
-      });
+    // 1. Validate borrower member
+    if (!body.memberId || !mongoose.Types.ObjectId.isValid(String(body.memberId))) {
+      return NextResponse.json({ error: 'A valid borrowing Member ID is required.' }, { status: 400 });
     }
+    const borrower = await Member.findById(body.memberId).lean();
+    if (!borrower) {
+      return NextResponse.json({ error: 'Borrowing member not found.' }, { status: 404 });
+    }
+    if (borrower.status !== 'active') {
+      return NextResponse.json(
+        { error: `Member ${borrower.name} is currently "${borrower.status}". Only active members may apply for a loan.` },
+        { status: 400 }
+      );
+    }
+
+    // 2. Validate & resolve Loan Product (server-side financial configuration)
+    let product = null;
+    if (body.productId && mongoose.Types.ObjectId.isValid(String(body.productId))) {
+      product = await LoanProduct.findById(body.productId).lean();
+    } else if (body.productName) {
+      product = await LoanProduct.findOne({ name: String(body.productName).trim() }).lean();
+    }
+
+    const principal = Number(body.principalAmount);
+    const installments = Math.floor(Number(body.installments));
+    if (!Number.isFinite(principal) || principal <= 0) {
+      return NextResponse.json({ error: 'Loan principal amount must be greater than zero.' }, { status: 400 });
+    }
+    if (!Number.isFinite(installments) || installments <= 0) {
+      return NextResponse.json({ error: 'Number of installments must be greater than zero.' }, { status: 400 });
+    }
+
+    if (product) {
+      if (product.status !== 'active') {
+        return NextResponse.json({ error: `Loan product "${product.name}" is inactive.` }, { status: 400 });
+      }
+      if (principal < product.minAmount || principal > product.maxAmount) {
+        return NextResponse.json(
+          {
+            error: `Principal must be between ৳ ${product.minAmount.toLocaleString()} and ৳ ${product.maxAmount.toLocaleString()} for ${product.name}.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (installments < product.minTermMonths || installments > product.maxTermMonths) {
+        return NextResponse.json(
+          {
+            error: `Term for ${product.name} must be between ${product.minTermMonths} and ${product.maxTermMonths} installments.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const interestRate = product ? Number(product.interestRate) : Number(body.interestRate);
+    if (!Number.isFinite(interestRate) || interestRate < 0) {
+      return NextResponse.json({ error: 'A valid non-negative interest rate is required.' }, { status: 400 });
+    }
+
+    const interestType: 'flat' | 'declining' = product
+      ? product.interestType
+      : body.interestType === 'declining'
+      ? 'declining'
+      : 'flat';
+
+    const requestedType = String(body.installmentType || product?.installmentType || 'Monthly');
+    const installmentType: 'Daily' | 'Weekly' | 'Monthly' =
+      requestedType === 'Daily' || requestedType === 'Weekly' ? requestedType : 'Monthly';
+
+    // 3. Validate Personal Guarantor Particulars (linked member — Single Source of Truth)
+    const rawGuarantorId =
+      body.guarantorMemberId || body.guarantor?.memberId || '';
+    if (!rawGuarantorId || !mongoose.Types.ObjectId.isValid(String(rawGuarantorId))) {
+      return NextResponse.json(
+        { error: 'Please select an existing active member as Personal Guarantor.' },
+        { status: 400 }
+      );
+    }
+    if (String(rawGuarantorId) === String(borrower._id)) {
+      return NextResponse.json(
+        { error: 'A member cannot act as guarantor for their own loan application.' },
+        { status: 400 }
+      );
+    }
+
+    const guarantorMember = await Member.findById(rawGuarantorId).lean();
+    if (!guarantorMember) {
+      return NextResponse.json({ error: 'Selected guarantor member not found.' }, { status: 404 });
+    }
+    if (guarantorMember.status !== 'active') {
+      return NextResponse.json(
+        { error: `Guarantor ${guarantorMember.name} is currently "${guarantorMember.status}" and cannot guarantee a new loan.` },
+        { status: 400 }
+      );
+    }
+
+    const guarantorRelation = String(
+      body.guarantorRelation || body.guarantor?.relation || 'Cooperative Member'
+    ).trim();
+
+    // 4. Compute authoritative repayment schedule on the backend
+    const applicationDate = new Date();
+    const computed = buildLoanSchedule({
+      principalAmount: principal,
+      interestRate,
+      interestType,
+      installments,
+      installmentType,
+      startDate: applicationDate,
+    });
+
+    const year = applicationDate.getFullYear();
+    const initialHistoryEntry = {
+      guarantorMemberId: guarantorMember._id,
+      guarantorAccountNo: guarantorMember.accountNo,
+      guarantorName: guarantorMember.name,
+      guarantorRelation,
+      status: 'active' as const,
+      assignedAt: applicationDate,
+      changedBy: sessionUser.name,
+      changedById: sessionUser.id,
+      reason: 'Initial loan application guarantee',
+    };
 
     const loan = await createWithSequentialCode(
       { model: LoanAccount, field: 'loanNo', prefix: `LN-${year}-`, startAt: 1, pad: 3 },
-      (code) => LoanAccount.create({
-        ...body,
-        loanNo: code,
-        interestAmount,
-        totalAmount,
-        dueAmount: totalAmount,
-        installmentAmount,
-        status: 'pending_approval',
-        schedule,
-      })
+      (code) =>
+        LoanAccount.create({
+          loanNo: code,
+          memberId: borrower._id,
+          memberName: borrower.name,
+          productId: product?._id || body.productId || undefined,
+          productName: product?.name || String(body.productName || 'General Loan'),
+          principalAmount: computed.principalAmount,
+          interestRate: computed.interestRate,
+          interestType: computed.interestType,
+          interestAmount: computed.totalInterest,
+          totalAmount: computed.totalPayable,
+          paidAmount: 0,
+          dueAmount: computed.totalPayable,
+          installments: computed.installments,
+          installmentAmount: computed.installmentAmount,
+          installmentType: computed.installmentType,
+          applicationDate,
+          status: 'pending_approval',
+          branch: String(body.branch || borrower.branch || sessionUser.branch || 'Main Branch'),
+          purpose: String(body.purpose || '').trim(),
+          guarantorMemberId: guarantorMember._id,
+          guarantorAccountNo: guarantorMember.accountNo,
+          guarantorName: guarantorMember.name,
+          guarantorNid: guarantorMember.nid,
+          guarantorPhone: guarantorMember.mobile,
+          guarantorRelation,
+          guarantorPhoto: guarantorMember.photo || '',
+          guarantorSignature: guarantorMember.signature || '',
+          guarantorStatus: 'active',
+          guarantorHistory: [initialHistoryEntry],
+          schedule: computed.schedule.map((row) => ({
+            installmentNo: row.installmentNo,
+            dueDate: row.dueDate,
+            principal: row.principal,
+            interest: row.interest,
+            total: row.total,
+            paidAmount: 0,
+            status: 'pending',
+          })),
+        })
     );
+
     const loanNo: string = loan.loanNo;
 
-    // Create Approval record for executive workflow
+    // 5. Create Approval record for executive workflow
     try {
-      await createWithSequentialCode(approvalNoSequence(Approval), (approvalNo) => Approval.create({
-        approvalNo,
-        type: 'loan',
-        title: `Loan Application: ৳ ${Number(principal).toLocaleString()} (${loan.memberName})`,
-        description: `Product: ${loan.productName} | ${loan.installments} ${loan.installmentType} installments | Purpose: ${loan.purpose || 'General Loan'}`,
-        entityId: loan._id,
-        entityModel: 'LoanAccount',
-        referenceNo: loanNo,
-        memberId: loan.memberId,
-        memberName: loan.memberName,
-        amount: Number(principal),
-        branch: loan.branch || 'Main Branch',
-        status: 'pending',
-        currentStage: 'secretary',
-        steps: [],
-        submittedBy: body.appliedBy || 'Loan Officer',
-        submittedAt: new Date(),
-        metadata: {
-          productName: loan.productName,
-          principalAmount: loan.principalAmount,
-          totalAmount: loan.totalAmount,
-          installments: loan.installments,
-          installmentAmount: loan.installmentAmount,
-          interestRate: loan.interestRate,
-        },
-      }));
+      await createWithSequentialCode(approvalNoSequence(Approval), (approvalNo) =>
+        Approval.create({
+          approvalNo,
+          type: 'loan',
+          title: `Loan Application: ৳ ${computed.principalAmount.toLocaleString()} (${borrower.name})`,
+          description: `Product: ${loan.productName} | ${loan.installments} ${loan.installmentType} installments | Guarantor: ${guarantorMember.name} (${guarantorMember.accountNo}) | Purpose: ${loan.purpose || 'General Loan'}`,
+          entityId: loan._id,
+          entityModel: 'LoanAccount',
+          referenceNo: loanNo,
+          memberId: borrower._id,
+          memberName: borrower.name,
+          amount: computed.principalAmount,
+          branch: loan.branch,
+          status: 'pending',
+          currentStage: 'secretary',
+          steps: [],
+          submittedBy: sessionUser.name,
+          submittedAt: applicationDate,
+          metadata: {
+            productName: loan.productName,
+            principalAmount: loan.principalAmount,
+            totalAmount: loan.totalAmount,
+            installments: loan.installments,
+            installmentAmount: loan.installmentAmount,
+            interestRate: loan.interestRate,
+            interestType: loan.interestType,
+            guarantorAccountNo: guarantorMember.accountNo,
+            guarantorName: guarantorMember.name,
+          },
+        })
+      );
     } catch (appErr) {
       console.error('Failed to create Approval record for loan:', appErr);
     }
 
-    return NextResponse.json(loan, { status: 201 });
+    await AuditLog.create({
+      userId: sessionUser.id,
+      userEmail: sessionUser.email,
+      userRole: sessionUser.role,
+      action: 'LOAN_APPLIED',
+      resource: 'LoanAccount',
+      resourceId: String(loan._id),
+      outcome: 'success',
+      details: `Loan ${loanNo} applied by ${borrower.name} (${borrower.accountNo}) for ৳${computed.principalAmount} with guarantor ${guarantorMember.name} (${guarantorMember.accountNo})`,
+      branch: loan.branch,
+    });
+
+    const populated = await LoanAccount.findById(loan._id)
+      .populate('memberId', 'accountNo name mobile nid branch photo status')
+      .populate(
+        'guarantorMemberId',
+        'accountNo name mobile nid address presentAddress occupation photo signature branch status totalDeposit'
+      )
+      .lean();
+
+    return NextResponse.json(populated || loan, { status: 201 });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Failed to create loan';
     return NextResponse.json({ error: msg }, { status: 400 });
