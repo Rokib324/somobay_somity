@@ -36,14 +36,14 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   if (!user) return null;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col print:bg-white">
       <Sidebar isOpen={sidebarOpen} toggleSidebar={toggleSidebar} />
-      <div className={`flex-1 flex flex-col transition-all duration-300 ${sidebarOpen ? 'md:ml-[270px]' : 'ml-0'}`}>
+      <div className={`flex-1 flex flex-col transition-all duration-300 print:ml-0 ${sidebarOpen ? 'md:ml-[270px]' : 'ml-0'}`}>
         <Header toggleSidebar={toggleSidebar} />
         <RouteGuard>
-          <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto">{children}</main>
+          <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">{children}</main>
         </RouteGuard>
-        <footer className="py-4 px-8 border-t border-slate-200 bg-white text-xs text-slate-500 text-center flex flex-col sm:flex-row justify-between items-center gap-2">
+        <footer className="py-4 px-8 border-t border-slate-200 bg-white text-xs text-slate-500 text-center flex flex-col sm:flex-row justify-between items-center gap-2 print:hidden">
           <span>&copy; {new Date().getFullYear()} Somity Online ERP — Co-Operative Management System</span>
           <span className="text-slate-400">Version 2.5 | Logged in as: <strong className="text-slate-600">{user.name}</strong> ({user.role})</span>
         </footer>

@@ -3,9 +3,14 @@ import connectDB from '@/lib/db';
 import Member from '@/models/Member';
 import DepositAccount from '@/models/DepositAccount';
 import LoanAccount from '@/models/LoanAccount';
+import { getSessionUserFromRequest } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
     await connectDB();
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get('q') || '').trim();

@@ -75,6 +75,7 @@ export default function LoanClosingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: 'closed',
+          rebateAmount: rebate,
         }),
       });
 

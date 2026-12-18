@@ -83,3 +83,16 @@ body {
   .modal-overlay,
   .modal-panel { animation: none; }
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .card-shadow {
+    box-shadow: none !important;
+  }
+}

@@ -5,6 +5,97 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Modal } from '@/components/ui/Modal';
 
+function escapeHtml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function openVoucherPrintWindow(v: VoucherRecord) {
+  const win = window.open('', '_blank', 'width=860,height=740');
+  if (!win) {
+    alert('Please allow popups to print the official voucher.');
+    return;
+  }
+  const rowsHtml = v.entries
+    .map(
+      (e) => `
+      <tr>
+        <td style="padding:7px;border:1px solid #e2e8f0;font-family:monospace;font-weight:700;">${escapeHtml(e.accountCode)}</td>
+        <td style="padding:7px;border:1px solid #e2e8f0;">
+          <div>${escapeHtml(e.accountName || '')}</div>
+          ${e.narration ? `<div style="font-size:10px;color:#64748b;">${escapeHtml(e.narration)}</div>` : ''}
+        </td>
+        <td style="padding:7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">${e.debit > 0 ? e.debit.toLocaleString() : '—'}</td>
+        <td style="padding:7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">${e.credit > 0 ? e.credit.toLocaleString() : '—'}</td>
+      </tr>`
+    )
+    .join('');
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Voucher ${escapeHtml(v.voucherNo)}</title>
+        <style>
+          @page { size: A4 portrait; margin: 14mm; }
+          body { font-family: 'Inter', -apple-system, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 12px; }
+        </style>
+      </head>
+      <body>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0;font-size:18px;font-weight:800;text-transform:uppercase;">Somity Cooperative Society ERP</h2>
+            <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;margin-top:4px;">
+              Official ${escapeHtml(v.type)} Voucher &bull; Branch: ${escapeHtml(v.branch)}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-family:monospace;font-weight:800;font-size:15px;color:#1d4ed8;">${escapeHtml(v.voucherNo)}</div>
+            <div style="font-size:11px;color:#64748b;margin-top:3px;">Date: ${new Date(v.date).toLocaleDateString()} &bull; Status: ${escapeHtml(v.status.toUpperCase())}</div>
+          </div>
+        </div>
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px;border-radius:6px;margin-bottom:14px;">
+          <strong>Particulars / Narration:</strong> ${escapeHtml(v.narration)}
+        </div>
+        <table style="width:100%;border-collapse:collapse;margin-bottom:24px;">
+          <thead>
+            <tr style="background:#f1f5f9;">
+              <th style="padding:8px;border:1px solid #cbd5e1;text-align:left;">GL Code</th>
+              <th style="padding:8px;border:1px solid #cbd5e1;text-align:left;">Account Head</th>
+              <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Debit (৳)</th>
+              <th style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Credit (৳)</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot>
+            <tr style="background:#f8fafc;font-weight:800;">
+              <td colspan="2" style="padding:8px;border:1px solid #cbd5e1;text-align:right;">Total Balanced Voucher</td>
+              <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${v.totalDebit.toLocaleString()}</td>
+              <td style="padding:8px;border:1px solid #cbd5e1;text-align:right;">৳ ${v.totalCredit.toLocaleString()}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px;margin-top:48px;text-align:center;">
+          <div style="border-top:1px solid #64748b;padding-top:6px;">
+            <strong>${escapeHtml(v.preparedBy)}</strong><div style="font-size:10px;color:#64748b;">Prepared By (Maker)</div>
+          </div>
+          <div style="border-top:1px solid #64748b;padding-top:6px;">
+            <strong>${escapeHtml(v.approvedBy || 'Pending Approval')}</strong><div style="font-size:10px;color:#64748b;">Approved By (Checker)</div>
+          </div>
+          <div style="border-top:1px solid #64748b;padding-top:6px;">
+            <strong>Receiver / Payee</strong><div style="font-size:10px;color:#64748b;">Signature</div>
+          </div>
+        </div>
+        <script>window.onload = function() { setTimeout(function() { window.focus(); window.print(); }, 150); };</script>
+      </body>
+    </html>
+  `);
+  win.document.close();
+}
+
 interface AccountOption {
   code: string;
   name: string;
@@ -638,7 +729,7 @@ export default function VoucherManagementPage() {
               Close
             </button>
             <button
-              onClick={() => window.print()}
+              onClick={() => previewVoucher && openVoucherPrintWindow(previewVoucher)}
               className="px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-bold"
             >
               <i className="fa-solid fa-print mr-1" /> Print Voucher

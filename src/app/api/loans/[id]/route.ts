@@ -3,11 +3,13 @@ import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import LoanAccount from '@/models/LoanAccount';
 import Member from '@/models/Member';
+import Collection from '@/models/Collection';
 import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { buildLoanSchedule } from '@/lib/loan-calculator';
 import {
   postBalancedVoucher,
+  resolveCashOrBankHead,
   resolveLoanReceivableHead,
 } from '@/lib/accounting';
 
@@ -367,11 +369,21 @@ export async function PUT(req: NextRequest, { params }: Params) {
       if (loan.status === 'closed') {
         return NextResponse.json({ error: 'Loan is already closed.' }, { status: 400 });
       }
-      const priorDue = loan.dueAmount || 0;
+      const priorDue = Math.round((loan.dueAmount || 0) * 100) / 100;
+      const rebateAmount = Math.max(0, Math.round((Number(body.rebateAmount) || 0) * 100) / 100);
+      const settlementAmount = Math.max(0, Math.round((priorDue - Math.min(priorDue, rebateAmount)) * 100) / 100);
+      const totalPayable = loan.totalAmount || loan.principalAmount + loan.interestAmount;
+      const prevPaid = Math.max(0, totalPayable - priorDue);
+      const principalRatio = totalPayable > 0 ? loan.principalAmount / totalPayable : 1;
+      const prevPrincipalPaid = Math.min(loan.principalAmount, Math.round(prevPaid * principalRatio * 100) / 100);
+      const unpaidPrincipal = Math.max(0, Math.round((loan.principalAmount - prevPrincipalPaid) * 100) / 100);
+      const settledInterest = Math.max(0, Math.round((settlementAmount - unpaidPrincipal) * 100) / 100);
+      const effectivePrincipalRecovery = Math.min(settlementAmount, unpaidPrincipal);
+
       loan.status = 'closed';
       loan.closingDate = now;
       loan.dueAmount = 0;
-      loan.paidAmount = loan.totalAmount;
+      loan.paidAmount = Math.round((prevPaid + settlementAmount) * 100) / 100;
       if (Array.isArray(loan.schedule)) {
         loan.schedule = loan.schedule.map((inst) => ({
           ...inst,
@@ -382,9 +394,85 @@ export async function PUT(req: NextRequest, { params }: Params) {
       }
 
       await loan.save();
-      if (priorDue > 0) {
+      if (effectivePrincipalRecovery > 0) {
         await Member.findByIdAndUpdate(loan.memberId, {
-          $inc: { totalLoan: -priorDue },
+          $inc: { totalLoan: -effectivePrincipalRecovery },
+        });
+      }
+
+      if (settlementAmount > 0) {
+        const payMethod = String(body.paymentMethod || 'Cash');
+        await Collection.create({
+          date: now,
+          memberId: loan.memberId,
+          memberName: loan.memberName,
+          accountNo: loan.loanNo,
+          accountType: loan.productName,
+          branch: loan.branch || sessionUser.branch || 'Main Branch',
+          type: 'loan_installment',
+          accountId: loan._id,
+          amount: settlementAmount,
+          principalAmount: effectivePrincipalRecovery,
+          interestAmount: settledInterest,
+          paymentMethod: payMethod,
+          collectedBy: sessionUser.name,
+          collectedById: sessionUser.id,
+          reference: `SETTLE-${loan.loanNo}`,
+          notes: rebateAmount > 0
+            ? `Final settlement & loan closing (Rebate: ৳${rebateAmount})`
+            : 'Final settlement & loan closing',
+        });
+
+        const cashOrBankHead = await resolveCashOrBankHead(payMethod);
+        const loanHead = await resolveLoanReceivableHead(loan.productName);
+        const settleEntries: Array<{
+          accountCode: string;
+          accountName?: string;
+          debit: number;
+          credit: number;
+          narration?: string;
+        }> = [
+          {
+            accountCode: cashOrBankHead.code,
+            accountName: cashOrBankHead.name,
+            debit: settlementAmount,
+            credit: 0,
+            narration: `Final loan settlement received (${loan.loanNo})`,
+          },
+        ];
+        if (effectivePrincipalRecovery > 0) {
+          settleEntries.push({
+            accountCode: loanHead.code,
+            accountName: loanHead.name,
+            debit: 0,
+            credit: effectivePrincipalRecovery,
+            narration: `Principal settled (${loan.loanNo})`,
+          });
+        }
+        if (settledInterest > 0) {
+          settleEntries.push({
+            accountCode: '4100',
+            accountName: 'Loan Interest Income',
+            debit: 0,
+            credit: settledInterest,
+            narration: `Interest collected on settlement (${loan.loanNo})`,
+          });
+        }
+        await postBalancedVoucher({
+          type: 'receipt',
+          date: now,
+          entries: settleEntries,
+          narration: `Loan Final Settlement ${loan.loanNo} — ${loan.memberName} (Principal ৳${effectivePrincipalRecovery}, Interest ৳${settledInterest}${rebateAmount > 0 ? `, Rebate ৳${rebateAmount}` : ''})`,
+          preparedBy: sessionUser.name,
+          makerId: sessionUser.id,
+          approvedBy: sessionUser.name,
+          approvedById: sessionUser.id,
+          branch: loan.branch || sessionUser.branch || 'Main Branch',
+          status: 'posted',
+          sourceModule: 'loan_settlement',
+          sourceRef: loan.loanNo,
+          memberId: loan.memberId,
+          paymentMethod: payMethod,
         });
       }
 
@@ -396,7 +484,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
         resource: 'LoanAccount',
         resourceId: String(loan._id),
         outcome: 'success',
-        details: `Loan ${loan.loanNo} closed/settled by ${sessionUser.name} (cleared due: ৳${priorDue})`,
+        details: `Loan ${loan.loanNo} closed/settled by ${sessionUser.name} (Collected: ৳${settlementAmount}, Principal: ৳${effectivePrincipalRecovery}, Rebate: ৳${rebateAmount})`,
         branch: loan.branch,
       });
 

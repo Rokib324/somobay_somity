@@ -5,11 +5,21 @@ import AuditLog from '@/models/AuditLog';
 import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { ensureDefaultChartOfAccounts } from '@/lib/accounting';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
     await connectDB();
     await ensureDefaultChartOfAccounts();
-    const accounts = await AccountHead.find().sort({ code: 1 }).lean();
+    const { searchParams } = new URL(req.url);
+    const rawGroup = (searchParams.get('group') || '').trim();
+    const VALID_GROUPS = ['Asset', 'Liability', 'Equity', 'Income', 'Expense'] as const;
+    const query = VALID_GROUPS.includes(rawGroup as (typeof VALID_GROUPS)[number])
+      ? { group: rawGroup as (typeof VALID_GROUPS)[number] }
+      : {};
+    const accounts = await AccountHead.find(query).sort({ code: 1 }).lean();
     return NextResponse.json({ accounts });
   } catch {
     return NextResponse.json({ error: 'Failed to load Chart of Accounts' }, { status: 500 });

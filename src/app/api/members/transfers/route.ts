@@ -3,9 +3,16 @@ import connectDB from '@/lib/db';
 import MemberTransfer from '@/models/MemberTransfer';
 import DepositAccount from '@/models/DepositAccount';
 import Member from '@/models/Member';
+import AuditLog from '@/models/AuditLog';
+import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
+import { postBalancedVoucher, resolveDepositLiabilityHead } from '@/lib/accounting';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
     await connectDB();
     const transfers = await MemberTransfer.find().sort({ createdAt: -1 }).limit(50).lean();
     return NextResponse.json({ transfers });
@@ -16,6 +23,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
+    if (!hasMinRole(sessionUser.role, 'Officer')) {
+      return NextResponse.json({ error: 'Forbidden — Officer or higher role required.' }, { status: 403 });
+    }
+
     await connectDB();
     const body = await req.json();
     const { transferType, sourceAccountNo, targetMemberId, targetAccountNo, amount, reason } = body;
@@ -89,7 +104,43 @@ export async function POST(req: NextRequest) {
       targetMember.totalDeposit = (targetMember.totalDeposit || 0) + transferAmount;
       await targetMember.save();
 
-      // 3. Create log
+      // 3. Post GL liability transfer if product liability heads differ
+      const fromHead = await resolveDepositLiabilityHead(sourceAccount.type);
+      const toHead = await resolveDepositLiabilityHead(targetAccount.type);
+      if (fromHead.code !== toHead.code) {
+        await postBalancedVoucher({
+          type: 'journal',
+          date: new Date(),
+          entries: [
+            {
+              accountCode: fromHead.code,
+              accountName: fromHead.name,
+              debit: transferAmount,
+              credit: 0,
+              narration: `Fund transfer out from ${sourceAccount.accountNo}`,
+            },
+            {
+              accountCode: toHead.code,
+              accountName: toHead.name,
+              debit: 0,
+              credit: transferAmount,
+              narration: `Fund transfer in to ${targetAccount.accountNo}`,
+            },
+          ],
+          narration: `Inter-Account Deposit Transfer: ${sourceAccount.accountNo} → ${targetAccount.accountNo} (${reason})`,
+          preparedBy: sessionUser.name,
+          makerId: sessionUser.id,
+          approvedBy: sessionUser.name,
+          approvedById: sessionUser.id,
+          branch: sourceAccount.branch || sessionUser.branch || 'Main Branch',
+          status: 'posted',
+          sourceModule: 'member_transfer',
+          sourceRef: `${sourceAccount.accountNo}->${targetAccount.accountNo}`,
+          memberId: sourceMember._id,
+        });
+      }
+
+      // 4. Create log
       const log = await MemberTransfer.create({
         transferType: 'Amount Transfer',
         sourceMemberId: sourceMember._id,
@@ -101,6 +152,18 @@ export async function POST(req: NextRequest) {
         amount: transferAmount,
         reason,
         status: 'Completed',
+      });
+
+      await AuditLog.create({
+        userId: sessionUser.id,
+        userEmail: sessionUser.email,
+        userRole: sessionUser.role,
+        action: 'MEMBER_AMOUNT_TRANSFERRED',
+        resource: 'MemberTransfer',
+        resourceId: String(log._id),
+        outcome: 'success',
+        details: `Transferred ৳${transferAmount} from ${sourceAccount.accountNo} to ${targetAccount.accountNo}`,
+        branch: sourceAccount.branch,
       });
 
       return NextResponse.json({ success: true, transfer: log }, { status: 201 });

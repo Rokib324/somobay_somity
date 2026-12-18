@@ -9,6 +9,7 @@ interface DueLoan {
   _id: string;
   loanNo: string;
   memberName: string;
+  memberId?: { _id: string; accountNo?: string; name?: string; mobile?: string } | string;
   principalAmount: number;
   dueAmount: number;
   paidAmount: number;
@@ -36,6 +37,12 @@ export default function DueCollectionPage() {
   useEffect(() => { fetchDues(); }, [fetchDues]);
 
   const sendWarning = async (loan: DueLoan) => {
+    const memberMobile =
+      typeof loan.memberId === 'object' && loan.memberId?.mobile ? loan.memberId.mobile : '';
+    if (!memberMobile) {
+      alert(`No registered mobile number found for ${loan.memberName} (${loan.loanNo}).`);
+      return;
+    }
     setSendingSms(loan._id);
     try {
       const res = await fetch('/api/sms/send', {
@@ -43,7 +50,7 @@ export default function DueCollectionPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           recipient: loan.memberName,
-          phone: '01700000000', // placeholder
+          phone: memberMobile,
           message: `Dear ${loan.memberName}, your loan ${loan.loanNo} has an outstanding due of ৳${loan.dueAmount.toLocaleString()}. Please make payment immediately to avoid penalty. - Somity ERP`,
           type: 'Notification',
         }),

@@ -19,7 +19,7 @@ interface CollectionRow {
 interface ActiveLoan {
   _id: string;
   loanNo: string;
-  memberId: string;
+  memberId: string | { _id: string; accountNo?: string; name?: string };
   memberName: string;
   installmentAmount: number;
   dueAmount: number;
@@ -45,7 +45,7 @@ export default function DailyCollectionSheetPage() {
       const loans: ActiveLoan[] = data.loans ?? [];
       setRows(loans.map(l => ({
         loanId: l._id,
-        memberId: l.memberId,
+        memberId: typeof l.memberId === 'object' && l.memberId ? l.memberId._id : l.memberId,
         accountNo: l.loanNo,
         memberName: l.memberName,
         loanNo: l.loanNo,
@@ -101,15 +101,27 @@ export default function DailyCollectionSheetPage() {
         return arr;
       });
 
+      let posted = 0;
+      const errors: string[] = [];
       for (const entry of entries) {
-        await fetch('/api/collections/daily', {
+        const res = await fetch('/api/collections/daily', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(entry),
         });
+        if (res.ok) {
+          posted += 1;
+        } else {
+          const err = await res.json().catch(() => ({ error: 'Request failed' }));
+          errors.push(`${entry.accountNo}: ${err.error || 'Failed'}`);
+        }
       }
 
-      alert(`${entries.length} collection(s) posted successfully!`);
+      if (errors.length > 0) {
+        alert(`Posted ${posted}/${entries.length} collection(s). Errors:\n${errors.join('\n')}`);
+      } else {
+        alert(`${posted} collection(s) posted successfully!`);
+      }
       fetchLoans(branch);
     } finally {
       setSaving(false);

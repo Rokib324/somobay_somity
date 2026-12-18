@@ -2,11 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
 import DepositAccount from '@/models/DepositAccount';
+import { getSessionUserFromRequest } from '@/lib/auth';
 
 type Params = { params: Promise<{ id: string }> };
 
-export async function GET(_req: NextRequest, { params }: Params) {
+export async function GET(req: NextRequest, { params }: Params) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
     await connectDB();
     const { id } = await params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
