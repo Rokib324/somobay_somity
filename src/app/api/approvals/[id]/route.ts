@@ -5,11 +5,13 @@ import Approval from '@/models/Approval';
 import Member from '@/models/Member';
 import WithdrawalRequest from '@/models/WithdrawalRequest';
 import DepositAccount from '@/models/DepositAccount';
+import SavingsProduct from '@/models/SavingsProduct';
 import Collection from '@/models/Collection';
 import LoanAccount from '@/models/LoanAccount';
 import Voucher from '@/models/Voucher';
 import Leave from '@/models/Leave';
 import Attendance from '@/models/Attendance';
+import { sendTransactionSms } from '@/lib/sms';
 
 const ALLOWED_ROLES = [
   'Secretary', 'Vice Chairman', 'Chairman', 'Super Admin',
@@ -154,7 +156,7 @@ export async function PUT(
       approval.currentStage = 'completed';
       approval.finalApprovedBy = sessionUser.name;
       approval.finalApprovedAt = new Date();
-      await executeFinalApprovalEffects(approval, sessionUser.name);
+      await executeFinalApprovalEffects(approval, sessionUser.name, sessionUser.id);
       await approval.save();
       return NextResponse.json({ success: true, message: 'Final approval granted. All actions executed!', approval });
     } else {
@@ -189,35 +191,86 @@ async function terminateUnderlyingEntity(approval: any, reason: string) {
   }
 }
 
-async function executeFinalApprovalEffects(approval: any, approvedByName: string) {
+async function executeFinalApprovalEffects(approval: any, approvedByName: string, approvedById?: string) {
   try {
     if (approval.type === 'member') {
       await Member.findByIdAndUpdate(approval.entityId, { status: 'active' });
     } else if (approval.type === 'withdrawal') {
       const request = await WithdrawalRequest.findById(approval.entityId);
-      if (request && request.status !== 'Approved') {
+      if (request && request.status === 'Pending') {
         const account = await DepositAccount.findById(request.accountId);
-        if (account && account.balance >= request.amount) {
-          account.balance -= request.amount;
-          account.transactions = account.transactions || [];
-          account.transactions.push({
-            date: new Date(), type: 'withdrawal', amount: request.amount,
-            balance: account.balance, reference: request.requestNo,
-            notes: `Executive approved withdrawal: ${request.reason}`, collectedBy: approvedByName,
+        if (!account || account.status !== 'active') {
+          throw new Error('Savings account not found or inactive for withdrawal disbursement.');
+        }
+        let minRequired = typeof account.minRequiredBalance === 'number' ? account.minRequiredBalance : 0;
+        if (minRequired === 0) {
+          const prod = await SavingsProduct.findOne({ name: account.type }).lean();
+          minRequired = prod?.minRequiredBalance ?? 0;
+        }
+        if (account.balance < request.amount || account.balance - request.amount < minRequired) {
+          throw new Error(
+            `Cannot execute final withdrawal: account balance (৳${account.balance}) cannot drop below minimum required balance (৳${minRequired}).`
+          );
+        }
+
+        const now = new Date();
+        const newBalance = account.balance - request.amount;
+        account.balance = newBalance;
+        account.transactions = account.transactions || [];
+        account.transactions.push({
+          date: now,
+          type: 'withdrawal',
+          amount: request.amount,
+          balance: newBalance,
+          reference: request.requestNo,
+          paymentMethod: request.paymentMethod || 'Cash',
+          notes: `Executive approved withdrawal: ${request.reason}${request.paymentReference ? ` (Ref: ${request.paymentReference})` : ''}`,
+          collectedBy: approvedByName,
+        });
+        await account.save();
+
+        const member = await Member.findById(request.memberId);
+        if (member) {
+          member.totalDeposit = Math.max(0, (member.totalDeposit || 0) - request.amount);
+          await member.save();
+        }
+
+        await Collection.create({
+          date: now,
+          memberId: request.memberId,
+          memberName: request.memberName,
+          memberAccountNo: request.memberAccountNo,
+          accountNo: request.accountNo,
+          accountType: request.schemeType,
+          branch: request.branch,
+          type: 'withdrawal',
+          accountId: request.accountId,
+          amount: request.amount,
+          receiptNo: request.requestNo,
+          paymentMethod: request.paymentMethod || 'Cash',
+          paymentReference: request.paymentReference,
+          collectedBy: approvedByName,
+          collectedById: approvedById,
+          reference: request.requestNo,
+          notes: request.reason,
+        });
+
+        request.status = 'Approved';
+        request.approvedBy = approvedByName;
+        request.approvedById = approvedById;
+        request.approvalDate = now;
+        request.remainingBalance = newBalance;
+        await request.save();
+
+        if (member?.mobile) {
+          await sendTransactionSms({
+            recipient: request.memberName,
+            phone: member.mobile,
+            message: `Dear ${request.memberName}, your withdrawal of BDT ${request.amount.toLocaleString()} (${request.accountNo}) has been approved & disbursed. New Balance: BDT ${newBalance.toLocaleString()}. Ref: ${request.requestNo}. -Somity Online`,
+            type: 'Transaction',
+            sentBy: approvedByName,
+            branch: request.branch,
           });
-          await account.save();
-          const member = await Member.findById(request.memberId);
-          if (member) { member.totalDeposit = Math.max(0, (member.totalDeposit || 0) - request.amount); await member.save(); }
-          await Collection.create({
-            date: new Date(), memberId: request.memberId, memberName: request.memberName,
-            accountNo: request.accountNo, branch: request.branch, type: 'withdrawal',
-            accountId: request.accountId, amount: request.amount, collectedBy: approvedByName,
-            reference: request.requestNo, notes: request.reason,
-          });
-          request.status = 'Approved';
-          request.approvedBy = approvedByName;
-          request.approvalDate = new Date();
-          await request.save();
         }
       }
     } else if (approval.type === 'loan') {
