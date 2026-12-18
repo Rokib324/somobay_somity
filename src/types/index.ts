@@ -77,22 +77,106 @@ export interface Member {
   auditHistory?: MemberAuditEntry[];
 }
 
+export interface SavingsProduct {
+  _id?: string;
+  id?: string;
+  code: string;
+  name: string;
+  currency: 'BDT';
+  interestRate: number;
+  interestCalculationMethod:
+    | 'Daily Balance'
+    | 'Monthly Minimum Balance'
+    | 'Average Daily Balance'
+    | 'Fixed Maturity';
+  interestPostingFrequency:
+    | 'Monthly'
+    | 'Quarterly'
+    | 'Half-Yearly'
+    | 'Annually'
+    | 'On Maturity';
+  interestPostingDate: string;
+  minOpeningBalance: number;
+  minRequiredBalance: number;
+  maxBalance?: number;
+  withdrawalRules: string;
+  defaultInstallmentFrequency: 'Daily' | 'Weekly' | 'Monthly' | 'One-Time';
+  defaultTermMonths?: number;
+  maturityLabel: string;
+  targetMembers: string;
+  allowDuplicatePerMember: boolean;
+  requiresShareAccount: boolean;
+  description?: string;
+  status: 'active' | 'inactive';
+}
+
+export interface SavingsNominee {
+  name: string;
+  relationship: string;
+  dateOfBirth?: string;
+  mobile?: string;
+  nid?: string;
+  birthId?: string;
+  address?: string;
+  photo?: string;
+  signature?: string;
+}
+
+export interface SavingsScheduleRow {
+  installmentNo: number;
+  dueDate: string;
+  amount: number;
+  paidAmount: number;
+  paidDate?: string;
+  status: 'pending' | 'paid' | 'overdue' | 'partial';
+  receiptNo?: string;
+}
+
+export interface SavingsTransaction {
+  _id?: string;
+  date: string;
+  type: 'deposit' | 'withdrawal' | 'interest';
+  amount: number;
+  balance: number;
+  reference?: string;
+  collectedBy?: string;
+  paymentMethod?: string;
+  notes?: string;
+}
+
 export interface DepositAccount {
   id: string;
   _id?: string;
   accountNo: string;
   memberName: string;
-  memberId: string;
+  memberId: string | PopulatedMemberRef;
+  productId?: string | SavingsProduct;
   type: string;
+  currency?: 'BDT';
   amount: number;
   interestRate: number;
+  interestCalculationMethod?: string;
+  interestPostingFrequency?: string;
+  interestPostingDate?: string;
+  minOpeningBalance?: number;
+  minRequiredBalance?: number;
+  maxBalance?: number;
+  withdrawalRules?: string;
+  purpose?: string;
+  installmentFrequency?: 'Daily' | 'Weekly' | 'Monthly' | 'One-Time';
   termMonths?: number;
   openingDate: string;
+  maturityDate?: string;
   status: 'active' | 'matured' | 'closed';
   balance: number;
+  transactions?: SavingsTransaction[];
+  nominee?: SavingsNominee;
+  schedule?: SavingsScheduleRow[];
+  branch?: string;
   category?: string;
   percentage?: number;
   priority?: 'High' | 'Medium' | 'Low' | 'Normal';
+  createdBy?: string;
 }
 
 export interface GuarantorHistoryEntry {

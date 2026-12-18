@@ -1,31 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db';
-import DepositAccount from '@/models/DepositAccount';
-import Member from '@/models/Member';
+import DepositAccount, { type IDepositAccount } from '@/models/DepositAccount';
+import SavingsProduct from '@/models/SavingsProduct';
+import Member, { type IMember } from '@/models/Member';
+import Collection from '@/models/Collection';
+import AuditLog from '@/models/AuditLog';
+import { getSessionUserFromRequest, hasMinRole } from '@/lib/auth';
 import { createWithSequentialCode } from '@/lib/sequence';
+import { buildInitialSavingsSchedule } from '@/lib/savings-calculator';
+import {
+  normalizeMobile,
+  isValidMobile,
+  normalizeIdentityId,
+  isValidNidOrBirthId,
+  calculateAgeYears,
+  isValidEmail,
+} from '@/lib/validators';
 
 export async function GET(req: NextRequest) {
   try {
     await connectDB();
     const { searchParams } = new URL(req.url);
-    const search = searchParams.get('search') || '';
+    const search = (searchParams.get('search') || '').trim();
     const type = searchParams.get('type') || '';
     const status = searchParams.get('status') || '';
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '20');
+    const memberId = searchParams.get('memberId') || '';
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.max(1, Math.min(200, parseInt(searchParams.get('limit') || '20', 10) || 20));
 
     const query: Record<string, unknown> = {};
     if (search) {
       query.$or = [
         { accountNo: { $regex: search, $options: 'i' } },
         { memberName: { $regex: search, $options: 'i' } },
+        { type: { $regex: search, $options: 'i' } },
       ];
     }
     if (type) query.type = type;
     if (status) query.status = status;
+    if (memberId && mongoose.Types.ObjectId.isValid(memberId)) {
+      query.memberId = memberId;
+    }
 
     const total = await DepositAccount.countDocuments(query);
     const deposits = await DepositAccount.find(query)
+      .populate('memberId', 'accountNo name mobile nid birthId photo branch status dateOfBirth')
+      .populate('productId', 'code name interestRate minOpeningBalance minRequiredBalance withdrawalRules allowDuplicatePerMember')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -48,64 +69,480 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUserFromRequest(req);
+    if (!sessionUser) {
+      return NextResponse.json({ error: 'Unauthorized — please log in.' }, { status: 401 });
+    }
+    if (!hasMinRole(sessionUser.role, 'Teller')) {
+      return NextResponse.json(
+        { error: 'Forbidden — Teller / Officer role or higher required to open savings accounts.' },
+        { status: 403 }
+      );
+    }
+
     await connectDB();
     const body = await req.json();
 
-    if (!body.memberId || !body.type) {
-      return NextResponse.json({ error: 'Member and savings scheme type are required' }, { status: 400 });
+    // Currency guard: Bangladesh Taka (BDT) only
+    if (body.currency && body.currency !== 'BDT') {
+      return NextResponse.json(
+        { error: 'Only Bangladesh Taka (BDT) is supported for savings accounts.' },
+        { status: 400 }
+      );
     }
 
-    // Share Account Prerequisite Check:
-    // If not opening a Share Capital account, verify the member already owns an active Share Capital account
-    if (body.type !== 'Share Capital') {
-      const hasShareAccount = await DepositAccount.findOne({
-        memberId: body.memberId,
-        type: { $regex: /share capital/i },
-        status: 'active',
-      });
+    // Resolve configured SavingsProduct (either via productId or type name)
+    let product = null;
+    if (body.productId && mongoose.Types.ObjectId.isValid(String(body.productId))) {
+      product = await SavingsProduct.findById(body.productId).lean();
+    } else if (body.type) {
+      product = await SavingsProduct.findOne({ name: String(body.type).trim() }).lean();
+    }
 
-      if (!hasShareAccount) {
+    const accountType = product?.name || String(body.type || '').trim();
+    if (!accountType) {
+      return NextResponse.json({ error: 'Account Type is required.' }, { status: 400 });
+    }
+    if (product && product.status !== 'active') {
+      return NextResponse.json(
+        { error: `Savings product "${product.name}" is inactive.` },
+        { status: 400 }
+      );
+    }
+
+    const openingDeposit = Number(body.openingBalance ?? body.amount ?? 0);
+    const installmentAmount = Number(body.amount ?? openingDeposit ?? 0);
+    const interestRate = Number(body.interestRate ?? product?.interestRate ?? 0);
+    const minOpeningBalance = Number(body.minOpeningBalance ?? product?.minOpeningBalance ?? 0);
+    const minRequiredBalance = Number(body.minRequiredBalance ?? product?.minRequiredBalance ?? 0);
+    const maxBalance =
+      body.maxBalance !== undefined && body.maxBalance !== '' && body.maxBalance !== null
+        ? Number(body.maxBalance)
+        : product?.maxBalance;
+
+    if (!Number.isFinite(openingDeposit) || openingDeposit < 0 || !Number.isFinite(installmentAmount) || installmentAmount <= 0) {
+      return NextResponse.json(
+        { error: 'Opening deposit and installment amount must be valid positive BDT amounts.' },
+        { status: 400 }
+      );
+    }
+    if (openingDeposit < minOpeningBalance) {
+      return NextResponse.json(
+        {
+          error: `Opening balance (৳ ${openingDeposit.toLocaleString()}) cannot be below Minimum Opening Balance (৳ ${minOpeningBalance.toLocaleString()}) for ${accountType}.`,
+        },
+        { status: 400 }
+      );
+    }
+    if (maxBalance !== undefined && maxBalance > 0 && openingDeposit > maxBalance) {
+      return NextResponse.json(
+        { error: `Opening deposit exceeds the maximum configured limit (৳ ${maxBalance.toLocaleString()}).` },
+        { status: 400 }
+      );
+    }
+    if (!Number.isFinite(interestRate) || interestRate < 0) {
+      return NextResponse.json({ error: 'Interest rate must be zero or positive.' }, { status: 400 });
+    }
+
+    const isNewMemberMode = body.mode === 'new_member' || Boolean(body.newMember && !body.memberId);
+
+    // Prepare or validate member BEFORE opening account
+    let targetMemberId = body.memberId ? String(body.memberId) : '';
+    let resolvedMemberName = '';
+    let resolvedBranch = String(body.branch || sessionUser.branch || 'Main Branch').trim();
+
+    // Pre-validate New Member payload if creating member + savings together
+    let sanitizedNewMember: Record<string, unknown> | null = null;
+    if (isNewMemberMode) {
+      const nm = body.newMember || {};
+      const name = String(nm.name || '').trim();
+      const gender = String(nm.gender || '').trim();
+      const fatherName = String(nm.fatherName || nm.fatherOrHusbandName || '').trim();
+      const motherName = String(nm.motherName || '').trim();
+      const dateOfBirthRaw = nm.dateOfBirth;
+      const mobile = normalizeMobile(String(nm.mobile || ''));
+      const rawNid = nm.nid ? normalizeIdentityId(String(nm.nid)) : '';
+      const rawBirthId = nm.birthId ? normalizeIdentityId(String(nm.birthId)) : '';
+      const email = String(nm.email || '').trim().toLowerCase();
+      const occupation = String(nm.occupation || '').trim();
+      const maritalStatus = String(nm.maritalStatus || '').trim();
+      const presentAddress = String(nm.presentAddress || nm.address || '').trim();
+      const permanentAddress = String(nm.permanentAddress || '').trim();
+      const photo = String(nm.photo || '').trim();
+      const memberBranch = String(nm.branch || resolvedBranch).trim();
+
+      if (!name || !gender || !fatherName || !dateOfBirthRaw || (!rawNid && !rawBirthId) || !mobile || !presentAddress || !photo) {
         return NextResponse.json(
           {
             error:
-              'Share Account Required: Cooperative rules mandate that every member must possess an active Share Capital account before opening any other savings product. Please create a Share Capital account for this member first.',
-            requiresShareAccount: true,
+              'New member registration requires Name, Gender, Father/Husband Name, Date of Birth, NID/Birth ID, Mobile Number, Present Address, and Member Photograph (*).',
           },
           { status: 400 }
         );
       }
+
+      const age = calculateAgeYears(dateOfBirthRaw);
+      if (age === null) {
+        return NextResponse.json({ error: 'Invalid Date of Birth provided.' }, { status: 400 });
+      }
+      if (age < 18) {
+        return NextResponse.json(
+          { error: `Age Eligibility Failed: Member must be at least 18 years old to open a savings account (calculated age: ${age} years).` },
+          { status: 400 }
+        );
+      }
+      if (!isValidMobile(mobile)) {
+        return NextResponse.json(
+          { error: 'Please enter a valid 11-digit Bangladesh mobile number (013–019xxxxxxxx).' },
+          { status: 400 }
+        );
+      }
+      if (rawNid && !isValidNidOrBirthId(rawNid)) {
+        return NextResponse.json({ error: 'NID must be 10, 13, or 17 digits.' }, { status: 400 });
+      }
+      if (rawBirthId && !isValidNidOrBirthId(rawBirthId)) {
+        return NextResponse.json({ error: 'Birth Registration ID must be 10, 13, or 17 digits.' }, { status: 400 });
+      }
+      if (!isValidEmail(email)) {
+        return NextResponse.json({ error: 'Invalid email address format.' }, { status: 400 });
+      }
+
+      // Prevent duplicate member records
+      const dupOr: Record<string, unknown>[] = [{ mobile }];
+      const effectiveNid = rawNid || rawBirthId;
+      dupOr.push({ nid: effectiveNid });
+      if (rawBirthId) dupOr.push({ birthId: rawBirthId });
+
+      const duplicate = await Member.findOne({ $or: dupOr }).lean();
+      if (duplicate) {
+        return NextResponse.json(
+          {
+            error: `Duplicate Member Detected: Member "${duplicate.name}" (${duplicate.accountNo}) already exists with matching Mobile or NID/Birth ID. Please switch to "Select Existing Member".`,
+          },
+          { status: 409 }
+        );
+      }
+
+      resolvedMemberName = name;
+      resolvedBranch = memberBranch;
+      sanitizedNewMember = {
+        name,
+        gender,
+        fatherName,
+        motherName: motherName || 'N/A',
+        dateOfBirth: new Date(dateOfBirthRaw),
+        maritalStatus: maritalStatus || undefined,
+        mobile,
+        nid: effectiveNid,
+        birthId: rawBirthId || undefined,
+        email: email || undefined,
+        occupation: occupation || undefined,
+        address: presentAddress,
+        presentAddress,
+        permanentAddress: permanentAddress || undefined,
+        photo,
+        category: String(nm.category || 'Cooperative Member'),
+        branch: memberBranch,
+        status: 'active',
+        joinDate: new Date(),
+        totalDeposit: openingDeposit,
+        totalLoan: 0,
+      };
+    } else {
+      if (!targetMemberId || !mongoose.Types.ObjectId.isValid(targetMemberId)) {
+        return NextResponse.json({ error: 'Please select a valid existing member.' }, { status: 400 });
+      }
+      const existingMember = await Member.findById(targetMemberId).lean();
+      if (!existingMember) {
+        return NextResponse.json({ error: 'Selected member not found.' }, { status: 404 });
+      }
+      if (existingMember.status !== 'active') {
+        return NextResponse.json(
+          { error: `Member ${existingMember.name} is "${existingMember.status}". Only active members can open new savings accounts.` },
+          { status: 400 }
+        );
+      }
+      if (existingMember.dateOfBirth) {
+        const age = calculateAgeYears(existingMember.dateOfBirth);
+        if (age !== null && age < 18) {
+          return NextResponse.json(
+            { error: `Age Eligibility Failed: ${existingMember.name} is under 18 years (${age} yrs) and cannot open a savings account.` },
+            { status: 400 }
+          );
+        }
+      }
+
+      // Check existing accounts & enforce duplicate policy + Share prerequisite if enabled on product
+      const existingAccounts = await DepositAccount.find({
+        memberId: targetMemberId,
+        status: 'active',
+      }).lean();
+
+      if (product && !product.allowDuplicatePerMember) {
+        const dupAcc = existingAccounts.find(
+          (a) => a.type.toLowerCase() === accountType.toLowerCase()
+        );
+        if (dupAcc) {
+          return NextResponse.json(
+            {
+              error: `Duplicate Account Policy: ${existingMember.name} already holds an active ${accountType} account (${dupAcc.accountNo}).`,
+            },
+            { status: 409 }
+          );
+        }
+      }
+
+      if (product?.requiresShareAccount && !accountType.toLowerCase().includes('share capital')) {
+        const hasShare = existingAccounts.some((a) => a.type.toLowerCase().includes('share capital'));
+        if (!hasShare) {
+          return NextResponse.json(
+            {
+              error:
+                'Share Account Required: Cooperative product policy requires an active Share Capital account before opening this savings scheme.',
+              requiresShareAccount: true,
+            },
+            { status: 400 }
+          );
+        }
+      }
+
+      resolvedMemberName = existingMember.name;
+      resolvedBranch = String(body.branch || existingMember.branch || sessionUser.branch || 'Main Branch');
     }
 
-    const initialAmount = Number(body.amount) || 0;
+    // Validate optional / structured nominee particulars
+    let normalizedNominee = undefined;
+    if (body.nominee && body.nominee.name && String(body.nominee.name).trim()) {
+      const nom = body.nominee;
+      const nomName = String(nom.name).trim();
+      const nomRel = String(nom.relationship || nom.relation || '').trim();
+      const nomMobile = nom.mobile ? normalizeMobile(String(nom.mobile)) : '';
+      const nomNid = nom.nid ? normalizeIdentityId(String(nom.nid)) : '';
+      const nomBirthId = nom.birthId ? normalizeIdentityId(String(nom.birthId)) : '';
 
-    // Update member totalDeposit
-    if (body.memberId && initialAmount > 0) {
-      await Member.findByIdAndUpdate(body.memberId, {
-        $inc: { totalDeposit: initialAmount },
+      if (!nomRel) {
+        return NextResponse.json({ error: 'Nominee relationship is required when nominee is entered.' }, { status: 400 });
+      }
+      if (nomMobile && !isValidMobile(nomMobile)) {
+        return NextResponse.json({ error: 'Nominee mobile number must be a valid 11-digit BD number.' }, { status: 400 });
+      }
+      if (nomNid && !isValidNidOrBirthId(nomNid)) {
+        return NextResponse.json({ error: 'Nominee NID must be 10, 13, or 17 digits.' }, { status: 400 });
+      }
+      if (nomBirthId && !isValidNidOrBirthId(nomBirthId)) {
+        return NextResponse.json({ error: 'Nominee Birth ID must be 10, 13, or 17 digits.' }, { status: 400 });
+      }
+
+      normalizedNominee = {
+        name: nomName,
+        relationship: nomRel,
+        dateOfBirth: nom.dateOfBirth ? new Date(nom.dateOfBirth) : undefined,
+        mobile: nomMobile || undefined,
+        nid: nomNid || undefined,
+        birthId: nomBirthId || undefined,
+        address: String(nom.address || '').trim() || undefined,
+        photo: String(nom.photo || '').trim() || undefined,
+        signature: String(nom.signature || '').trim() || undefined,
+      };
+    }
+
+    const openingDate = new Date();
+    const freq = (body.installmentFrequency || product?.defaultInstallmentFrequency || 'Monthly') as
+      | 'Daily'
+      | 'Weekly'
+      | 'Monthly'
+      | 'One-Time';
+    const termMonths = body.termMonths
+      ? Number(body.termMonths)
+      : product?.defaultTermMonths || (freq === 'Monthly' ? 12 : undefined);
+
+    let maturityDate: Date | undefined = undefined;
+    if (termMonths && termMonths > 0) {
+      maturityDate = new Date(openingDate);
+      maturityDate.setMonth(maturityDate.getMonth() + termMonths);
+    }
+
+    const receiptRef = `OPN-${Date.now().toString().slice(-6)}`;
+    const initialSchedule = buildInitialSavingsSchedule({
+      openingDate,
+      installmentAmount,
+      count: termMonths || 12,
+      frequency: freq,
+      openingDeposit,
+      openingReceiptNo: receiptRef,
+    });
+
+    const initialTransactions =
+      openingDeposit > 0
+        ? [
+            {
+              date: openingDate,
+              type: 'deposit' as const,
+              amount: openingDeposit,
+              balance: openingDeposit,
+              reference: receiptRef,
+              collectedBy: sessionUser.name,
+              paymentMethod: String(body.paymentMethod || 'Cash'),
+              notes: 'Initial opening deposit upon account activation',
+            },
+          ]
+        : [];
+
+    // Execute atomic creation sequence (with standalone MongoDB fallback if replica set unavailable)
+    const executePersistence = async (mongoSession?: mongoose.ClientSession) => {
+      let memberDoc;
+      if (isNewMemberMode && sanitizedNewMember) {
+        memberDoc = await createWithSequentialCode(
+          { model: Member, field: 'accountNo', prefix: 'AC-', startAt: 1001, pad: 4 },
+          async (memberAccountNo) => {
+            const created = await Member.create(
+              [
+                {
+                  ...sanitizedNewMember,
+                  accountNo: memberAccountNo,
+                  auditHistory: [
+                    {
+                      editedAt: openingDate,
+                      editedBy: sessionUser.name,
+                      editedByRole: sessionUser.role,
+                      editedById: sessionUser.id,
+                      summary: `Registered during ${accountType} Savings Account opening`,
+                      changes: [
+                        { field: 'accountNo', label: 'Member ID', oldValue: '', newValue: memberAccountNo },
+                      ],
+                    },
+                  ],
+                },
+              ],
+              mongoSession ? { session: mongoSession } : undefined
+            );
+            return created[0];
+          }
+        );
+        targetMemberId = String(memberDoc._id);
+      } else {
+        memberDoc = await Member.findByIdAndUpdate(
+          targetMemberId,
+          { $inc: { totalDeposit: openingDeposit } },
+          { new: true, ...(mongoSession ? { session: mongoSession } : {}) }
+        );
+      }
+
+      const depositDoc = await createWithSequentialCode(
+        { model: DepositAccount, field: 'accountNo', prefix: 'DEP-', startAt: 101, pad: 4 },
+        async (savingAccountNo) => {
+          const created = await DepositAccount.create(
+            [
+              {
+                accountNo: savingAccountNo,
+                memberId: targetMemberId,
+                memberName: resolvedMemberName,
+                productId: product?._id,
+                type: accountType,
+                currency: 'BDT',
+                amount: installmentAmount,
+                interestRate,
+                interestCalculationMethod:
+                  body.interestCalculationMethod || product?.interestCalculationMethod || 'Monthly Minimum Balance',
+                interestPostingFrequency:
+                  body.interestPostingFrequency || product?.interestPostingFrequency || 'Annually',
+                interestPostingDate:
+                  body.interestPostingDate || product?.interestPostingDate || '30 June',
+                minOpeningBalance,
+                minRequiredBalance,
+                maxBalance,
+                withdrawalRules: body.withdrawalRules || product?.withdrawalRules || 'Per society policy',
+                purpose: String(body.purpose || '').trim() || undefined,
+                installmentFrequency: freq,
+                termMonths,
+                openingDate,
+                maturityDate,
+                status: 'active',
+                balance: openingDeposit,
+                transactions: initialTransactions,
+                nominee: normalizedNominee,
+                schedule: initialSchedule,
+                branch: resolvedBranch,
+                category: String(body.category || accountType),
+                percentage: Number(body.percentage) || 0,
+                priority: body.priority || 'Normal',
+                createdBy: sessionUser.name,
+                createdById: sessionUser.id,
+              },
+            ],
+            mongoSession ? { session: mongoSession } : undefined
+          );
+          return created[0];
+        }
+      );
+
+      if (openingDeposit > 0) {
+        await Collection.create(
+          [
+            {
+              date: openingDate,
+              memberId: targetMemberId,
+              memberName: resolvedMemberName,
+              accountNo: memberDoc?.accountNo || depositDoc.accountNo,
+              branch: resolvedBranch,
+              type: 'savings',
+              accountId: depositDoc._id,
+              amount: openingDeposit,
+              collectedBy: sessionUser.name,
+              reference: receiptRef,
+              notes: `Opening deposit for ${depositDoc.accountNo} (${accountType})`,
+            },
+          ],
+          mongoSession ? { session: mongoSession } : undefined
+        );
+      }
+
+      await AuditLog.create(
+        [
+          {
+            userId: sessionUser.id,
+            userEmail: sessionUser.email,
+            userRole: sessionUser.role,
+            action: 'SAVINGS_ACCOUNT_CREATED',
+            resource: 'DepositAccount',
+            resourceId: String(depositDoc._id),
+            outcome: 'success',
+            details: `Opened ${accountType} account ${depositDoc.accountNo} for ${resolvedMemberName} (${memberDoc?.accountNo}) with opening balance ৳${openingDeposit}`,
+            branch: resolvedBranch,
+          },
+        ],
+        mongoSession ? { session: mongoSession } : undefined
+      );
+
+      return { depositDoc, memberDoc };
+    };
+
+    let result!: { depositDoc: IDepositAccount; memberDoc: IMember | null };
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        result = await executePersistence(session);
       });
+    } catch (txErr) {
+      const msg = txErr instanceof Error ? txErr.message : '';
+      if (msg.includes('replica set') || msg.includes('Transaction numbers')) {
+        result = await executePersistence();
+      } else {
+        throw txErr;
+      }
+    } finally {
+      await session.endSession();
     }
 
-    const initialTransactions = initialAmount > 0 ? [{
-      date: new Date(),
-      type: 'deposit' as const,
-      amount: initialAmount,
-      balance: initialAmount,
-      reference: 'Opening Deposit',
-      notes: 'Initial opening installment credit',
-    }] : [];
-
-    const deposit = await createWithSequentialCode(
-      { model: DepositAccount, field: 'accountNo', prefix: 'DEP-', startAt: 101, pad: 4 },
-      (accountNo) =>
-        DepositAccount.create({
-          ...body,
-          accountNo,
-          balance: initialAmount,
-          transactions: initialTransactions,
-        })
+    return NextResponse.json(
+      {
+        account: result.depositDoc,
+        member: result.memberDoc,
+        savingId: result.depositDoc?.accountNo,
+        memberCode: result.memberDoc?.accountNo,
+      },
+      { status: 201 }
     );
-
-    return NextResponse.json(deposit, { status: 201 });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : 'Failed to create deposit account';
     return NextResponse.json({ error: msg }, { status: 400 });

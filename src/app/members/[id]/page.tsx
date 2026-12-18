@@ -657,13 +657,22 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                   Comprehensive listing of all deposit, share capital, and investment books held under Member ID {member.accountNo}.
                 </p>
               </div>
-              <button
-                onClick={handlePrintOtherBooks}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
-              >
-                <i className="fa-solid fa-print"></i>
-                Print Other Books
-              </button>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/savings/deposits/schedules"
+                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs rounded-lg border border-emerald-200 transition-colors flex items-center gap-1.5"
+                >
+                  <i className="fa-solid fa-calendar-days"></i>
+                  Savings Schedules
+                </Link>
+                <button
+                  onClick={handlePrintOtherBooks}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors flex items-center gap-1.5"
+                >
+                  <i className="fa-solid fa-print"></i>
+                  Print Other Books
+                </button>
+              </div>
             </div>
 
             {deposits.length === 0 ? (
@@ -687,6 +696,7 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {deposits.map(dep => {
+                      const depId = String(dep._id || dep.id);
                       const priorityColor =
                         dep.priority === 'High' ? 'bg-rose-50 text-rose-700 border-rose-200' :
                         dep.priority === 'Medium' ? 'bg-amber-50 text-amber-700 border-amber-200' :
@@ -694,8 +704,12 @@ export default function MemberDetailsPage({ params }: { params: Promise<{ id: st
                         'bg-blue-50 text-blue-700 border-blue-200';
 
                       return (
-                        <tr key={dep._id || dep.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-3 px-3 font-mono font-bold text-blue-600">{dep.accountNo}</td>
+                        <tr key={depId} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-3 font-mono font-bold text-blue-600">
+                            <Link href={`/savings/deposits/${depId}`} className="hover:underline">
+                              {dep.accountNo}
+                            </Link>
+                          </td>
                           <td className="py-3 px-3 font-bold text-slate-800">{dep.type}</td>
                           <td className="py-3 px-3 text-slate-600">{dep.category || 'General'}</td>
                           <td className="py-3 px-3 text-right font-black text-emerald-600 text-sm">

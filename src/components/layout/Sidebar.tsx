@@ -84,6 +84,7 @@ const ALL_NAV_GROUPS: { title: string; items: NavItem[] }[] = [
           { label: 'Deposit Accounts', href: '/savings/deposits' },
           { label: 'Savings Collection', href: '/savings/collections' },
           { label: 'New Savings Account', href: '/savings/create' },
+          { label: 'Savings Schedules', href: '/savings/deposits/schedules' },
           { label: 'Savings Types / Plans', href: '/savings/types' },
           { label: 'Withdrawal List', href: '/savings/withdrawals' },
           { label: 'New Withdrawal Apply', href: '/savings/withdrawals/apply' },
